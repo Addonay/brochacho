@@ -8,8 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Form.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Models\" />
-    <AvaloniaResource Include="Styles\CyberStyles.axaml" />
     <AvaloniaResource Include="Assets\avalonia-logo.ico" />
     <AvaloniaResource Include="Assets\Fonts\lucide.ttf" />
     <AvaloniaResource Include="Assets\Fonts\shadui.ttf" />

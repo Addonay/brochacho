@@ -13,21 +13,90 @@ namespace primeagen.Services;
 public sealed class KmlWorkbookProcessor
 {
     private const double EarthRadiusMeters = 6_371_000d;
+    private const int SectorArcSteps = 32;
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     private static readonly UTF8Encoding Utf8WithoutBom = new(false);
 
-    private static readonly IReadOnlyDictionary<string, SpectrumStyle> SpectrumStyles =
-        new Dictionary<string, SpectrumStyle>(StringComparer.Ordinal)
-        {
-            ["700"] = new("ff2a8fbd", "7f2a8fbd"),
-            ["800"] = new("ff00aa55", "7f00aa55"),
-            ["900"] = new("ffb55f00", "7fb55f00"),
-            ["1800"] = new("ffe60000", "7fe60000"),
-            ["2100"] = new("ff8a4fff", "7f8a4fff"),
-            ["2300"] = new("ff0077cc", "7f0077cc"),
-            ["2500"] = new("ff9b4d1b", "7f9b4d1b"),
-            ["2600"] = new("ffcc0066", "7fcc0066"),
-            ["3500"] = new("ff4f5968", "7f4f5968"),
-        };
+    // ──────────────────────────────────────────────
+    //  All 10 styles from Form.cs (exact colors)
+    // ──────────────────────────────────────────────
+    private static readonly string FormStyles = string.Concat(
+        // 1. placemarkStyle — normal point
+        "<Style id=\"placemarkStyle\">",
+            "<IconStyle>",
+                "<color>ff0000e6</color>",
+                "<scale>0.8</scale>",
+                "<Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon>",
+            "</IconStyle>",
+            "<LabelStyle>",
+                "<color>ff009900</color>",
+                "<scale>0.0</scale>",
+            "</LabelStyle>",
+            "<LineStyle>",
+                "<color>00E16941</color>",
+                "<width>1</width>",
+            "</LineStyle>",
+        "</Style>",
+        // 2. lowplacemarkStyle — low-speed point
+        "<Style id=\"lowplacemarkStyle\">",
+            "<IconStyle>",
+                "<color>ffff0000</color>",
+                "<scale>1.3</scale>",
+                "<Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon>",
+            "</IconStyle>",
+            "<LabelStyle>",
+                "<color>ff34ff33</color>",
+                "<scale>0.0</scale>",
+            "</LabelStyle>",
+            "<LineStyle>",
+                "<color>00E16941</color>",
+                "<width>1</width>",
+            "</LineStyle>",
+        "</Style>",
+        // 3. SectorplacemarkStyle800
+        "<Style id=\"SectorplacemarkStyle800\">",
+            "<LineStyle><color>7f00ff00</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>7f00ff00</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 4. SectorplacemarkStyle900
+        "<Style id=\"SectorplacemarkStyle900\">",
+            "<LineStyle><color>ff0000e6</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ff0000e6</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 5. SectorplacemarkStyle1800
+        "<Style id=\"SectorplacemarkStyle1800\">",
+            "<LineStyle><color>ffff3300</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ffff3300</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 6. SectorplacemarkStyle2100
+        "<Style id=\"SectorplacemarkStyle2100\">",
+            "<LineStyle><color>ffff9900</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ffff9900</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 7. SectorplacemarkStyle2300
+        "<Style id=\"SectorplacemarkStyle2300\">",
+            "<LineStyle><color>ffffff00</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ffffff00</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 8. SectorplacemarkStyle2600
+        "<Style id=\"SectorplacemarkStyle2600\">",
+            "<LineStyle><color>ff00ffff</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ff00ffff</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 9. SectorplacemarkStylelow — speed < 3 Mbps
+        "<Style id=\"SectorplacemarkStylelow\">",
+            "<LineStyle><color>ffff0000</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ffff0000</color><fill>1</fill></PolyStyle>",
+        "</Style>",
+        // 10. SectorplacemarkStyledefault
+        "<Style id=\"SectorplacemarkStyledefault\">",
+            "<LineStyle><color>ff000099</color><width>2</width></LineStyle>",
+            "<PolyStyle><color>ff000099</color><fill>1</fill></PolyStyle>",
+        "</Style>");
+
+    // ──────────────────────────────────────────────
+    //  Public API
+    // ──────────────────────────────────────────────
 
     public KmlWorkbookInspection Inspect(Stream stream, string fileName, IProgress<KmlGenerationProgress>? progress = null)
     {
@@ -42,7 +111,7 @@ public sealed class KmlWorkbookProcessor
         {
             headers = ReadHeaders(reader);
         }
-        
+
         ReportProgress(progress, KmlProgressPhase.ParsingWorkbook, "Parsing workbook headers", 0, 0, null);
 
         while (reader.Read())
@@ -53,11 +122,8 @@ public sealed class KmlWorkbookProcessor
             {
                 long currentPos = stream.CanSeek ? stream.Position : 0;
                 long streamLen = stream.CanSeek && stream.Length > 0 ? stream.Length : 0;
-                
-                // Avoid overflow when converting to int for progress reporting if we scale down large files
                 int scaledPos = (int)(currentPos >> 10);
                 int scaledLen = (int)(streamLen >> 10);
-
                 ReportProgress(progress, KmlProgressPhase.ParsingWorkbook, $"Scanning row {rowCount:N0}", scaledPos, scaledLen, null);
             }
 
@@ -76,8 +142,8 @@ public sealed class KmlWorkbookProcessor
                 }
             }
         }
-        
-        ReportProgress(progress, KmlProgressPhase.ParsingWorkbook, $"Workbook scanning completed", rowCount, rowCount, null);
+
+        ReportProgress(progress, KmlProgressPhase.ParsingWorkbook, "Workbook scanning completed", rowCount, rowCount, null);
 
         var visibleHeaders = headers.Where(header => header.Length > 0).ToArray();
         return new KmlWorkbookInspection(
@@ -111,12 +177,15 @@ public sealed class KmlWorkbookProcessor
 
         ReportProgress(progress, KmlProgressPhase.ParsingWorkbook, "Workbook parsed", 1, 1, null);
 
-        var documents = new Dictionary<string, SpectrumDocumentBuilder>(StringComparer.Ordinal);
         var warnings = new List<string>();
         var skippedRows = 0;
         var pointOnlyRows = 0;
         var totalRows = 0;
         var totalForProgress = Math.Max(expectedRowCount, 1);
+
+        // ── Phase 1: Read all rows and aggregate duplicates (like Form.cs loaddata) ──
+        // Key = "spectrum\0cellName" to group by both spectrum and cell.
+        var aggregated = new Dictionary<string, AggregatedSite>(StringComparer.Ordinal);
 
         while (reader.Read())
         {
@@ -129,23 +198,56 @@ public sealed class KmlWorkbookProcessor
                 continue;
             }
 
-            var document = GetOrCreateDocument(documents, normalized.Value.Spectrum);
-            document.AppendPoint(normalized.Value);
+            var key = string.Concat(normalized.Value.Spectrum, "\0", normalized.Value.CellName);
 
-            if (!document.AppendSector(normalized.Value))
+            if (aggregated.TryGetValue(key, out var existing))
             {
-                pointOnlyRows += 1;
+                // Merge into existing site — matches Form.cs duplicate-site enrichment
+                existing.MergeWith(normalized.Value);
+            }
+            else
+            {
+                aggregated[key] = new AggregatedSite(normalized.Value);
             }
 
             if (totalRows % 512 == 0)
             {
                 ReportProgress(
                     progress,
-                    KmlProgressPhase.BuildingFiles,
-                    $"Building KML files for {normalized.Value.Spectrum} MHz",
+                    KmlProgressPhase.ParsingWorkbook,
+                    $"Reading row {totalRows:N0}",
                     Math.Min(totalRows, totalForProgress),
                     totalForProgress,
                     normalized.Value.Spectrum);
+            }
+        }
+
+        // ── Phase 2: Build KML from aggregated sites ──
+        var documents = new Dictionary<string, SpectrumDocumentBuilder>(StringComparer.Ordinal);
+
+        var siteIndex = 0;
+        var totalSites = aggregated.Count;
+        foreach (var site in aggregated.Values)
+        {
+            var row = site.ToNormalizedRow();
+            var document = GetOrCreateDocument(documents, row.Spectrum);
+            document.AppendPoint(row);
+
+            if (!document.AppendSector(row))
+            {
+                pointOnlyRows += 1;
+            }
+
+            siteIndex += 1;
+            if (siteIndex % 256 == 0)
+            {
+                ReportProgress(
+                    progress,
+                    KmlProgressPhase.BuildingFiles,
+                    $"Building KML — {siteIndex:N0} / {totalSites:N0} sites",
+                    siteIndex,
+                    totalSites,
+                    row.Spectrum);
             }
         }
 
@@ -202,6 +304,10 @@ public sealed class KmlWorkbookProcessor
             DateTimeOffset.UtcNow,
             warnings);
     }
+
+    // ──────────────────────────────────────────────
+    //  Helpers — reading
+    // ──────────────────────────────────────────────
 
     private static KmlGenerationResult CreateEmptyResult(string fileName)
     {
@@ -279,6 +385,10 @@ public sealed class KmlWorkbookProcessor
         return created;
     }
 
+    // ──────────────────────────────────────────────
+    //  Row normalization — read all fields
+    // ──────────────────────────────────────────────
+
     private static NormalizedRow? TryNormalizeRow(
         IExcelDataReader reader,
         IReadOnlyDictionary<KmlFieldKey, int> indices,
@@ -309,39 +419,145 @@ public sealed class KmlWorkbookProcessor
             return null;
         }
 
-        var dlUserThroughputRaw = NumberValue(ValueAt(reader, indices, KmlFieldKey.DlUserThroughput));
-        var dlUserThroughputMbps = dlUserThroughputRaw is null ? null : dlUserThroughputRaw / 1000d;
-        var psDropCallRate = NumberValue(ValueAt(reader, indices, KmlFieldKey.PsDropCallRate));
-        var totalDataVolume = NumberValue(ValueAt(reader, indices, KmlFieldKey.TotalDataVolume));
-
-        var description = BuildRowDescription(
-            cellId,
-            siteId,
-            StringValue(ValueAt(reader, indices, KmlFieldKey.PhysicalSiteId)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Zone)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Town)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.County)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Vendor)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Foe)),
-            spectrum,
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Bandwidth)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.MimoConfig)),
-            StringValue(ValueAt(reader, indices, KmlFieldKey.Carriers)),
-            dlUserThroughputMbps,
-            psDropCallRate,
-            totalDataVolume);
+        var dlRaw = NumberValue(ValueAt(reader, indices, KmlFieldKey.DlUserThroughput));
+        var dlMbps = dlRaw / 1000d;
+        var volume = NumberValue(ValueAt(reader, indices, KmlFieldKey.TotalDataVolume));
+        var bandwidthStr = StringValue(ValueAt(reader, indices, KmlFieldKey.Bandwidth));
+        var bandwidthNum = ParseBandwidth(bandwidthStr);
+        double? trafficPerMhz = (volume is not null && bandwidthNum is > 0) ? volume / bandwidthNum : null;
 
         return new NormalizedRow(
-            cellName,
-            spectrum,
-            latitude.Value,
-            longitude.Value,
-            description,
-            dlUserThroughputMbps is < 3d,
-            NumberValue(ValueAt(reader, indices, KmlFieldKey.Azimuth)),
-            NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorRange)),
-            NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorHbw)));
+            CellName: cellName,
+            Spectrum: spectrum,
+            Latitude: latitude.Value,
+            Longitude: longitude.Value,
+            UseLowStyle: dlMbps is < 3d,
+            // identifiers
+            CellId: cellId,
+            SiteId: siteId,
+            UniqueId: StringValue(ValueAt(reader, indices, KmlFieldKey.UniqueId)),
+            PhysicalSiteId: StringValue(ValueAt(reader, indices, KmlFieldKey.PhysicalSiteId)),
+            WCell: StringValue(ValueAt(reader, indices, KmlFieldKey.WCell)),
+            // descriptors
+            Foe: StringValue(ValueAt(reader, indices, KmlFieldKey.Foe)),
+            County: StringValue(ValueAt(reader, indices, KmlFieldKey.County)),
+            MimoConfig: StringValue(ValueAt(reader, indices, KmlFieldKey.MimoConfig)),
+            SitePreference: StringValue(ValueAt(reader, indices, KmlFieldKey.SitePreference)),
+            Region: StringValue(ValueAt(reader, indices, KmlFieldKey.Zone)),
+            Carriers: StringValue(ValueAt(reader, indices, KmlFieldKey.Carriers)),
+            MacroIbs: StringValue(ValueAt(reader, indices, KmlFieldKey.MacroIbs)),
+            OnairDate: StringValue(ValueAt(reader, indices, KmlFieldKey.OnairDate)),
+            SiteStatus: StringValue(ValueAt(reader, indices, KmlFieldKey.SiteStatus)),
+            Vendor: StringValue(ValueAt(reader, indices, KmlFieldKey.Vendor)),
+            Bandwidth: bandwidthStr,
+            // performance
+            Availability: NumberValue(ValueAt(reader, indices, KmlFieldKey.Availability)),
+            Volume: volume,
+            SpeedMbps: dlMbps,
+            PsDrop: NumberValue(ValueAt(reader, indices, KmlFieldKey.PsDropCallRate)),
+            TrafficPerMhz: trafficPerMhz,
+            // sector geometry
+            Azimuth: NumberValue(ValueAt(reader, indices, KmlFieldKey.Azimuth)),
+            SectorRange: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorRange)),
+            SectorHbw: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorHbw)),
+            SectorAbh: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorAbh)),
+            SectorMTilt: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorMTilt)),
+            SectorETilt: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorETilt)),
+            SectorDlRsBoost: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorDlRsBoost)),
+            SectorPmax: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorPmax)),
+            SectorR1: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorR1)),
+            SectorR2: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorR2)),
+            SectorR3: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorR3)));
     }
+
+    // ──────────────────────────────────────────────
+    //  Description builders — match Form.cs HTML
+    // ──────────────────────────────────────────────
+
+    /// <summary>Matches Form.cs getdescription() output format.</summary>
+    private static string BuildPointDescription(in NormalizedRow r)
+    {
+        var sb = new StringBuilder(512);
+        sb.Append("description <br/>");
+        sb.Append("<br/><i>l_CellID:  ").Append(r.CellId).Append("</i>");
+        sb.Append("<br/>SiteID:  ").Append(r.CellName);
+        if (r.WCell.Length > 0) sb.Append("<br/>WCell:  ").Append(r.WCell);
+        sb.Append("<br/>SITE_NAME:  ").Append(r.PhysicalSiteId);
+        if (r.Foe.Length > 0) sb.Append("<br/>FOE:  ").Append(r.Foe);
+        if (r.County.Length > 0) sb.Append("<br/>TAC:  ").Append(r.County);
+        sb.Append("<br/>CI:  ").Append(r.UniqueId);
+        if (r.MimoConfig.Length > 0) sb.Append("<br/>xTxR:  ").Append(r.MimoConfig);
+        if (r.SitePreference.Length > 0) sb.Append("<br/>Site_Prefence:  ").Append(r.SitePreference);
+        if (r.Region.Length > 0) sb.Append("<br/>REGION:  ").Append(r.Region);
+        if (r.Carriers.Length > 0) sb.Append("<br/>Carrier_Count:  ").Append(r.Carriers);
+        if (r.MacroIbs.Length > 0) sb.Append("<br/>Macro_IBS:  ").Append(r.MacroIbs);
+        if (r.MimoConfig.Length > 0) sb.Append("<br/>Configuration:  ").Append(r.MimoConfig);
+        if (r.OnairDate.Length > 0) sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
+        if (r.SiteStatus.Length > 0) sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
+        sb.Append("<br/>Spectrum:  ").Append(r.Spectrum);
+        if (r.Bandwidth.Length > 0) sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
+        if (r.Vendor.Length > 0) sb.Append("<br/>vendor  ").Append(r.Vendor);
+        sb.Append("<br/>RNA:  ").Append(r.Availability?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Data Volume (MB):  ").Append(r.Volume?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Speed-avg (Mbps) :  ").Append(r.SpeedMbps?.ToString(Inv) ?? "0");
+        sb.Append("<br/>PS_Drop :  ").Append(r.PsDrop?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Trafficpermhz: ").Append(r.TrafficPerMhz?.ToString(Inv) ?? "0");
+        return sb.ToString();
+    }
+
+    /// <summary>Matches Form.cs getsectordesc() output format.</summary>
+    private static string BuildSectorDescription(in NormalizedRow r)
+    {
+        var sb = new StringBuilder(512);
+        sb.Append("description <br/>");
+        sb.Append("<br/><i>l_CellID:  ").Append(r.CellId).Append("</i>");
+        sb.Append("<br/>SiteID:  ").Append(r.CellName);
+        if (r.WCell.Length > 0) sb.Append("<br/>WCell:  ").Append(r.WCell);
+        sb.Append("<br/>SITE_NAME:  ").Append(r.PhysicalSiteId);
+        sb.Append("<br/>");
+        sb.Append("<br/>Spectrum:  ").Append(r.Spectrum);
+        if (r.Bandwidth.Length > 0) sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
+        sb.Append("<br/>Sec-Azmuth:  ").Append(r.Azimuth?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Sec-range:  ").Append(r.SectorRange?.ToString(Inv) ?? "0");
+        sb.Append("<br/>ABH:  ").Append(r.SectorAbh?.ToString(Inv) ?? "0");
+        sb.Append("<br/>M Tilt:  ").Append(r.SectorMTilt?.ToString(Inv) ?? "0");
+        sb.Append("<br/>E Tilt:  ").Append(r.SectorETilt?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Hor BeamWidth:  ").Append(r.SectorHbw?.ToString(Inv) ?? "0");
+        sb.Append("<br/>dlRsBoost:  ").Append(r.SectorDlRsBoost?.ToString(Inv) ?? "0");
+        sb.Append("<br/>PMax(W):  ").Append(r.SectorPmax?.ToString(Inv) ?? "0");
+        sb.Append("<br/>0-1.64KM(%):  ").Append(r.SectorR1?.ToString(Inv) ?? "0");
+        sb.Append("<br/>1.64-3.36KM(%):  ").Append(r.SectorR2?.ToString(Inv) ?? "0");
+        sb.Append("<br/>gt 3.36KM(%):  ").Append(r.SectorR3?.ToString(Inv) ?? "0");
+        sb.Append("<br/>speed(Mbps):  ").Append(r.SpeedMbps?.ToString(Inv) ?? "0");
+        sb.Append("<br/>");
+        if (r.OnairDate.Length > 0) sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
+        if (r.SiteStatus.Length > 0) sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
+        return sb.ToString();
+    }
+
+    /// <summary>Resolves the sector styleUrl based on spectrum, matching Form.cs switch logic.</summary>
+    private static string ResolveSectorStyleUrl(string spectrum, bool isLowSpeed)
+    {
+        if (isLowSpeed)
+        {
+            return "#SectorplacemarkStylelow";
+        }
+
+        return spectrum switch
+        {
+            "800" => "#SectorplacemarkStyle800",
+            "900" => "#SectorplacemarkStyle900",
+            "1800" => "#SectorplacemarkStyle1800",
+            "2100" => "#SectorplacemarkStyle2100",
+            "2300" => "#SectorplacemarkStyle2300",
+            "2600" => "#SectorplacemarkStyle2600",
+            _ => "#SectorplacemarkStyledefault"
+        };
+    }
+
+    // ──────────────────────────────────────────────
+    //  Generic helpers
+    // ──────────────────────────────────────────────
 
     private static object? ValueAt(IExcelDataReader reader, IReadOnlyDictionary<KmlFieldKey, int> indices, KmlFieldKey key)
     {
@@ -351,57 +567,6 @@ public sealed class KmlWorkbookProcessor
         }
 
         return reader.GetValue(columnIndex);
-    }
-
-    private static string BuildRowDescription(
-        string cellId,
-        string siteId,
-        string physicalSiteId,
-        string zone,
-        string town,
-        string county,
-        string vendor,
-        string foe,
-        string spectrum,
-        string bandwidth,
-        string mimoConfig,
-        string carriers,
-        double? dlUserThroughputMbps,
-        double? psDropCallRate,
-        double? totalDataVolume)
-    {
-        var builder = new StringBuilder(256);
-        AppendDescriptionLine(builder, "Cell ID", cellId);
-        AppendDescriptionLine(builder, "Site ID", siteId);
-        AppendDescriptionLine(builder, "Physical Site", physicalSiteId);
-        AppendDescriptionLine(builder, "Zone", zone);
-        AppendDescriptionLine(builder, "Town", town);
-        AppendDescriptionLine(builder, "County", county);
-        AppendDescriptionLine(builder, "Vendor", vendor);
-        AppendDescriptionLine(builder, "Engineer", foe);
-        AppendDescriptionLine(builder, "Spectrum", spectrum);
-        AppendDescriptionLine(builder, "Bandwidth", bandwidth);
-        AppendDescriptionLine(builder, "MIMO", mimoConfig);
-        AppendDescriptionLine(builder, "Carriers", carriers);
-        AppendDescriptionLine(builder, "DL Throughput (Mbps)", dlUserThroughputMbps?.ToString("0.00", CultureInfo.InvariantCulture) ?? "N/A");
-        AppendDescriptionLine(builder, "PS Drop Rate", psDropCallRate?.ToString("0.000", CultureInfo.InvariantCulture) ?? "N/A");
-        AppendDescriptionLine(builder, "Data Volume", totalDataVolume?.ToString("0.00", CultureInfo.InvariantCulture) ?? "N/A");
-        return EscapeXml(builder.ToString());
-    }
-
-    private static void AppendDescriptionLine(StringBuilder builder, string label, string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return;
-        }
-
-        if (builder.Length > 0)
-        {
-            builder.Append('\n');
-        }
-
-        builder.Append(label).Append(": ").Append(value);
     }
 
     private static void ReportProgress(
@@ -428,7 +593,7 @@ public sealed class KmlWorkbookProcessor
 
     private static string StringValue(object? value)
     {
-        return Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+        return Convert.ToString(value, Inv)?.Trim() ?? string.Empty;
     }
 
     private static double? NumberValue(object? value)
@@ -462,7 +627,7 @@ public sealed class KmlWorkbookProcessor
             return null;
         }
 
-        if (double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsed) &&
+        if (double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, Inv, out var parsed) &&
             double.IsFinite(parsed))
         {
             return parsed;
@@ -477,36 +642,41 @@ public sealed class KmlWorkbookProcessor
         return null;
     }
 
-    private static string EscapeXml(string value)
+    private static double? ParseBandwidth(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = raw.Replace(" ", "").Replace("MHz", "").Replace("Mhz", "");
+        return double.TryParse(cleaned, NumberStyles.Float, Inv, out var v) && v > 0 ? v : null;
+    }
+
+    /// <summary>
+    /// Escapes text for XML element content (matching XmlDocument.InnerText behavior).
+    /// Only escapes &amp;, &lt;, &gt; — quotes are NOT escaped in element text.
+    /// </summary>
+    private static string EscapeXmlText(string value)
+    {
+        return value
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
+    }
+
+    private static string EscapeXmlAttribute(string value)
     {
         return value
             .Replace("&", "&amp;", StringComparison.Ordinal)
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal)
-            .Replace("\"", "&quot;", StringComparison.Ordinal)
-            .Replace("'", "&apos;", StringComparison.Ordinal);
+            .Replace("\"", "&quot;", StringComparison.Ordinal);
     }
 
-    private static string BuildStyleDefinition(string spectrum)
-    {
-        var palette = SpectrumStyles.TryGetValue(spectrum, out var style)
-            ? style
-            : new SpectrumStyle("ff4f5968", "7f4f5968");
-
-        return string.Concat(
-            "<Style id=\"point-normal\">",
-            "<IconStyle><color>", palette.PointColor, "</color><scale>0.8</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle>",
-            "<LabelStyle><scale>0</scale></LabelStyle>",
-            "</Style>",
-            "<Style id=\"point-low\">",
-            "<IconStyle><color>ff0000ff</color><scale>1.2</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle>",
-            "<LabelStyle><scale>0</scale></LabelStyle>",
-            "</Style>",
-            "<Style id=\"sector-normal\">",
-            "<LineStyle><color>", palette.SectorColor, "</color><width>1.5</width></LineStyle>",
-            "<PolyStyle><color>", palette.SectorColor, "</color><fill>1</fill></PolyStyle>",
-            "</Style>");
-    }
+    // ──────────────────────────────────────────────
+    //  Geodesic — identical to Form.cs
+    // ──────────────────────────────────────────────
 
     private static double ToRadians(double degrees) => degrees * Math.PI / 180d;
 
@@ -534,18 +704,214 @@ public sealed class KmlWorkbookProcessor
         return (ToDegrees(destinationLatitude), ToDegrees(destinationLongitude));
     }
 
-    private readonly record struct SpectrumStyle(string PointColor, string SectorColor);
+    // ──────────────────────────────────────────────
+    //  NormalizedRow — carries all Form.cs fields
+    // ──────────────────────────────────────────────
 
     private readonly record struct NormalizedRow(
+        // core + geometry
         string CellName,
         string Spectrum,
         double Latitude,
         double Longitude,
-        string Description,
         bool UseLowStyle,
+        // identifiers
+        string CellId,
+        string SiteId,
+        string UniqueId,
+        string PhysicalSiteId,
+        string WCell,
+        // descriptors
+        string Foe,
+        string County,
+        string MimoConfig,
+        string SitePreference,
+        string Region,
+        string Carriers,
+        string MacroIbs,
+        string OnairDate,
+        string SiteStatus,
+        string Vendor,
+        string Bandwidth,
+        // performance
+        double? Availability,
+        double? Volume,
+        double? SpeedMbps,
+        double? PsDrop,
+        double? TrafficPerMhz,
+        // sector
         double? Azimuth,
         double? SectorRange,
-        double? SectorHbw);
+        double? SectorHbw,
+        double? SectorAbh,
+        double? SectorMTilt,
+        double? SectorETilt,
+        double? SectorDlRsBoost,
+        double? SectorPmax,
+        double? SectorR1,
+        double? SectorR2,
+        double? SectorR3);
+
+    // ──────────────────────────────────────────────
+    //  AggregatedSite — deduplication like Form.cs
+    // ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Mutable accumulator matching Form.cs LTESite aggregation:
+    /// duplicate CellName rows are merged by concatenating IDs,
+    /// summing volume, and averaging speed.
+    /// </summary>
+    private sealed class AggregatedSite
+    {
+        // Core (from first row)
+        public string CellName;
+        public string Spectrum;
+        public double Latitude;
+        public double Longitude;
+
+        // Concatenated with "/" on merge
+        public string CellId;
+        public string UniqueId;
+        public string MimoConfig;
+        public string Bandwidth;
+
+        // From first row only
+        public string SiteId;
+        public string PhysicalSiteId;
+        public string WCell;
+        public string Foe;
+        public string County;
+        public string SitePreference;
+        public string Region;
+        public string Carriers;
+        public string MacroIbs;
+        public string OnairDate;
+        public string SiteStatus;
+        public string Vendor;
+
+        // Performance — summed / averaged
+        public double Availability;
+        public double Volume;
+        public double SpeedNum;   // sum of per-row speeds (for averaging)
+        public double PsDrop;
+        public int CellCount;
+
+        // Sector geometry (from first row)
+        public double? Azimuth;
+        public double? SectorRange;
+        public double? SectorHbw;
+        public double? SectorAbh;
+        public double? SectorMTilt;
+        public double? SectorETilt;
+        public double? SectorDlRsBoost;
+        public double? SectorPmax;
+        public double? SectorR1;
+        public double? SectorR2;
+        public double? SectorR3;
+
+        public AggregatedSite(in NormalizedRow row)
+        {
+            CellName = row.CellName;
+            Spectrum = row.Spectrum;
+            Latitude = row.Latitude;
+            Longitude = row.Longitude;
+            CellId = row.CellId;
+            UniqueId = row.UniqueId;
+            MimoConfig = row.MimoConfig;
+            Bandwidth = row.Bandwidth;
+            SiteId = row.SiteId;
+            PhysicalSiteId = row.PhysicalSiteId;
+            WCell = row.WCell;
+            Foe = row.Foe;
+            County = row.County;
+            SitePreference = row.SitePreference;
+            Region = row.Region;
+            Carriers = row.Carriers;
+            MacroIbs = row.MacroIbs;
+            OnairDate = row.OnairDate;
+            SiteStatus = row.SiteStatus;
+            Vendor = row.Vendor;
+            Availability = row.Availability ?? 0d;
+            Volume = row.Volume ?? 0d;
+            SpeedNum = row.SpeedMbps ?? 0d;
+            PsDrop = row.PsDrop ?? 0d;
+            CellCount = 1;
+            Azimuth = row.Azimuth;
+            SectorRange = row.SectorRange;
+            SectorHbw = row.SectorHbw;
+            SectorAbh = row.SectorAbh;
+            SectorMTilt = row.SectorMTilt;
+            SectorETilt = row.SectorETilt;
+            SectorDlRsBoost = row.SectorDlRsBoost;
+            SectorPmax = row.SectorPmax;
+            SectorR1 = row.SectorR1;
+            SectorR2 = row.SectorR2;
+            SectorR3 = row.SectorR3;
+        }
+
+        /// <summary>Merge a duplicate row — matches Form.cs enrichment logic.</summary>
+        public void MergeWith(in NormalizedRow row)
+        {
+            CellId = CellId + "/" + row.CellId;
+            UniqueId = UniqueId + "/" + row.UniqueId;
+            MimoConfig = MimoConfig + "/" + row.MimoConfig;
+            Bandwidth = Bandwidth + "/" + row.Bandwidth;
+            Volume += row.Volume ?? 0d;
+            SpeedNum += row.SpeedMbps ?? 0d;
+            CellCount += 1;
+        }
+
+        /// <summary>Produce a finalized NormalizedRow with averaged speed.</summary>
+        public NormalizedRow ToNormalizedRow()
+        {
+            var avgSpeed = CellCount > 0 ? SpeedNum / CellCount : SpeedNum;
+            var bandwidthNum = ParseBandwidth(Bandwidth.Split('/')[0]);
+            double? trafficPerMhz = (Volume > 0 && bandwidthNum is > 0) ? Volume / bandwidthNum : null;
+
+            return new NormalizedRow(
+                CellName: CellName,
+                Spectrum: Spectrum,
+                Latitude: Latitude,
+                Longitude: Longitude,
+                UseLowStyle: avgSpeed < 3d,
+                CellId: CellId,
+                SiteId: SiteId,
+                UniqueId: UniqueId,
+                PhysicalSiteId: PhysicalSiteId,
+                WCell: WCell,
+                Foe: Foe,
+                County: County,
+                MimoConfig: MimoConfig,
+                SitePreference: SitePreference,
+                Region: Region,
+                Carriers: Carriers,
+                MacroIbs: MacroIbs,
+                OnairDate: OnairDate,
+                SiteStatus: SiteStatus,
+                Vendor: Vendor,
+                Bandwidth: Bandwidth,
+                Availability: Availability,
+                Volume: Volume,
+                SpeedMbps: avgSpeed,
+                PsDrop: PsDrop,
+                TrafficPerMhz: trafficPerMhz,
+                Azimuth: Azimuth,
+                SectorRange: SectorRange,
+                SectorHbw: SectorHbw,
+                SectorAbh: SectorAbh,
+                SectorMTilt: SectorMTilt,
+                SectorETilt: SectorETilt,
+                SectorDlRsBoost: SectorDlRsBoost,
+                SectorPmax: SectorPmax,
+                SectorR1: SectorR1,
+                SectorR2: SectorR2,
+                SectorR3: SectorR3);
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    //  SpectrumDocumentBuilder — Form.cs structure
+    // ──────────────────────────────────────────────
 
     private sealed class SpectrumDocumentBuilder
     {
@@ -555,12 +921,12 @@ public sealed class KmlWorkbookProcessor
         public SpectrumDocumentBuilder(string spectrum)
         {
             Spectrum = spectrum;
+            // Match Form.cs: <?xml ...?><kml xmlns="..."><Document> then ALL 10 styles
             _builder
-                .Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-                .Append("<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>")
-                .Append(EscapeXml(spectrum))
-                .Append("</name>")
-                .Append(BuildStyleDefinition(spectrum));
+                .Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                .Append("<kml xmlns=\"http://www.opengis.net/kml/2.2\">")
+                .Append("<Document>")
+                .Append(FormStyles);
         }
 
         public string Spectrum { get; }
@@ -569,24 +935,35 @@ public sealed class KmlWorkbookProcessor
 
         public int SectorCount { get; private set; }
 
+        /// <summary>
+        /// Appends a point Placemark matching Form.cs structure:
+        ///   name → styleUrl → description → Point/coordinates
+        /// Coordinate format: "LON, LAT, 0" (with spaces after commas).
+        /// </summary>
         public void AppendPoint(in NormalizedRow row)
         {
+            var desc = EscapeXmlText(BuildPointDescription(row));
             _builder
-                .Append("<Placemark><name>")
-                .Append(EscapeXml(row.CellName))
-                .Append("</name><styleUrl>")
-                .Append(row.UseLowStyle ? "#point-low" : "#point-normal")
-                .Append("</styleUrl><description>")
-                .Append(row.Description)
-                .Append("</description><Point><coordinates>")
-                .Append(row.Longitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(',')
-                .Append(row.Latitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(",0</coordinates></Point></Placemark>");
+                .Append("<Placemark>")
+                .Append("<name>").Append(EscapeXmlText(row.CellName)).Append("</name>")
+                .Append("<styleUrl>").Append(row.UseLowStyle ? "#lowplacemarkStyle" : "#placemarkStyle").Append("</styleUrl>")
+                .Append("<description>").Append(desc).Append("</description>")
+                .Append("<Point><coordinates>")
+                .Append(row.Longitude.ToString(Inv))
+                .Append(", ")
+                .Append(row.Latitude.ToString(Inv))
+                .Append(", 0")
+                .Append("</coordinates></Point>")
+                .Append("</Placemark>");
 
             PointCount += 1;
         }
 
+        /// <summary>
+        /// Appends a sector Placemark matching Form.cs:
+        ///   name → description → styleUrl → Polygon(extrude, altitudeMode, outerBoundaryIs)
+        /// Coordinates: "lon,lat,0 \n" per vertex, 32 arc steps.
+        /// </summary>
         public bool AppendSector(in NormalizedRow row)
         {
             if (row.Azimuth is null || row.SectorRange is null || row.SectorHbw is null)
@@ -594,45 +971,49 @@ public sealed class KmlWorkbookProcessor
                 return false;
             }
 
-            var startAzimuth = ((row.Azimuth.Value - row.SectorHbw.Value / 2d) % 360d + 360d) % 360d;
-            var endAzimuth = ((row.Azimuth.Value + row.SectorHbw.Value / 2d) % 360d + 360d) % 360d;
-            if (endAzimuth < startAzimuth)
+            // Build sector coordinates matching Form.cs format
+            var coordBuilder = new StringBuilder(2048);
+            var startAz = (row.Azimuth.Value - row.SectorHbw.Value / 2d) % 360d;
+            var endAz = (row.Azimuth.Value + row.SectorHbw.Value / 2d) % 360d;
+            if (endAz < startAz)
             {
-                endAzimuth += 360d;
+                endAz += 360d;
             }
 
-            const int steps = 24;
-            var angleStep = (endAzimuth - startAzimuth) / steps;
+            var angleStep = (endAz - startAz) / SectorArcSteps;
 
-            _builder
-                .Append("<Placemark><name>")
-                .Append(EscapeXml($"sec-{row.CellName}"))
-                .Append("</name><styleUrl>#sector-normal</styleUrl><description>")
-                .Append(row.Description)
-                .Append("</description><Polygon><outerBoundaryIs><LinearRing><coordinates>")
-                .Append(row.Longitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(',')
-                .Append(row.Latitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(",0");
+            // Center point first
+            coordBuilder.AppendFormat(Inv, "{0},{1},0 \n", row.Longitude, row.Latitude);
 
-            for (var step = 0; step <= steps; step += 1)
+            // Arc points
+            for (var step = 0; step <= SectorArcSteps; step += 1)
             {
-                var angle = startAzimuth + step * angleStep;
+                var angle = startAz + step * angleStep;
                 var point = DestinationPoint(row.Latitude, row.Longitude, row.SectorRange.Value, angle);
-                _builder
-                    .Append(' ')
-                    .Append(point.Longitude.ToString("G17", CultureInfo.InvariantCulture))
-                    .Append(',')
-                    .Append(point.Latitude.ToString("G17", CultureInfo.InvariantCulture))
-                    .Append(",0");
+                coordBuilder.AppendFormat(Inv, "{0},{1},0 \n", point.Longitude, point.Latitude);
             }
 
+            // Close with center point
+            coordBuilder.AppendFormat(Inv, "{0},{1},0 \n", row.Longitude, row.Latitude);
+
+            var desc = EscapeXmlText(BuildSectorDescription(row));
+            var sectorStyleUrl = ResolveSectorStyleUrl(row.Spectrum, row.UseLowStyle);
+
             _builder
-                .Append(' ')
-                .Append(row.Longitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(',')
-                .Append(row.Latitude.ToString("G17", CultureInfo.InvariantCulture))
-                .Append(",0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>");
+                .Append("<Placemark>")
+                .Append("<name>").Append(EscapeXmlText($"sec-{row.CellName}")).Append("</name>")
+                .Append("<description>").Append(desc).Append("</description>")
+                .Append("<styleUrl>").Append(sectorStyleUrl).Append("</styleUrl>")
+                .Append("<Polygon>")
+                    .Append("<extrude>1</extrude>")
+                    .Append("<altitudeMode>relativeToGround</altitudeMode>")
+                    .Append("<outerBoundaryIs>")
+                        .Append("<LinearRing>")
+                            .Append("<coordinates>").Append(coordBuilder).Append("</coordinates>")
+                        .Append("</LinearRing>")
+                    .Append("</outerBoundaryIs>")
+                .Append("</Polygon>")
+                .Append("</Placemark>");
 
             SectorCount += 1;
             return true;

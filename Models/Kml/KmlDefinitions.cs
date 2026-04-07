@@ -37,7 +37,13 @@ public enum KmlFieldKey
     SectorPmax,
     SectorR1,
     SectorR2,
-    SectorR3
+    SectorR3,
+    WCell,
+    SitePreference,
+    MacroIbs,
+    OnairDate,
+    SiteStatus,
+    Availability
 }
 
 public sealed record KmlFieldDefinition(
@@ -86,6 +92,12 @@ public static class KmlDefinitions
         new KmlFieldDefinition(KmlFieldKey.SectorR1, "Inner Radius", false, "Optional first coverage bucket.", ["inner", "Sector_R1"]),
         new KmlFieldDefinition(KmlFieldKey.SectorR2, "Outer Radius", false, "Optional second coverage bucket.", ["outer", "Sector_R2"]),
         new KmlFieldDefinition(KmlFieldKey.SectorR3, "Outer Bucket 3", false, "Optional third coverage bucket.", ["Sector_R3"]),
+        new KmlFieldDefinition(KmlFieldKey.WCell, "WCell / Period", false, "Period start time or WCell identifier.", ["WCell", "period_start_time"]),
+        new KmlFieldDefinition(KmlFieldKey.SitePreference, "Site Preference", false, "Site preference classification.", ["Site_Prefence", "Site_Preference"]),
+        new KmlFieldDefinition(KmlFieldKey.MacroIbs, "Macro / IBS", false, "Macro or IBS classification.", ["Macro_IBS"]),
+        new KmlFieldDefinition(KmlFieldKey.OnairDate, "On-Air Date", false, "Date the site went on air.", ["ONAIR_DATE", "On Air Date"]),
+        new KmlFieldDefinition(KmlFieldKey.SiteStatus, "Site Status", false, "Current status of the site.", ["SITE_STATUS", "Site Status"]),
+        new KmlFieldDefinition(KmlFieldKey.Availability, "Availability (RNA)", false, "Network availability percentage.", ["Availability", "RNA", "na_4g"]),
     };
 
     public static Dictionary<KmlFieldKey, string?> CreateEmptyMapping()
