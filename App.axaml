@@ -1,0 +1,43 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:themes="clr-namespace:ShadUI;assembly=ShadUI"
+             x:Class="primeagen.App"
+             xmlns:local="using:primeagen"
+             RequestedThemeVariant="Default">
+             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.DataTemplates>
+        <local:ViewLocator/>
+    </Application.DataTemplates>
+  
+    <Application.Resources>
+        <FontFamily x:Key="LucideIcon">avares://primeagen/Assets/Fonts#lucide</FontFamily>
+        <FontFamily x:Key="ShadUIIcon">avares://primeagen/Assets/Fonts#shadui</FontFamily>
+        <FontFamily x:Key="CyberFont">avares://primeagen/Assets/Fonts#JetBrains Mono</FontFamily>
+    </Application.Resources>
+  
+    <Application.Styles>
+        <themes:ShadTheme />
+        <FluentTheme />
+        <StyleInclude Source="avares://primeagen/Styles/CyberStyles.axaml" />
+        
+        <Style Selector="TextBlock.LucideIcon">
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Width" Value="18" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="{StaticResource LucideIcon}" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="ExtraLight" />
+        </Style>
+        <Style Selector="TextBlock.ShadUIIcon">
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Width" Value="18" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="{StaticResource ShadUIIcon}" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="ExtraLight" />
+        </Style>
+    </Application.Styles>
+</Application>

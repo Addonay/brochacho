@@ -1,0 +1,174 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    
+    <Style Selector="TextBlock.CyberHeader">
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="48" />
+        <Setter Property="LetterSpacing" Value="2" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}" />
+        <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+    </Style>
+    
+    <Style Selector="TextBlock.CyberSub">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LetterSpacing" Value="2" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedColor}" />
+        <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+    </Style>
+    
+    <Style Selector="TextBlock.CyberNeon">
+        <Setter Property="Foreground" Value="#00ffd0" />
+    </Style>
+    
+    <Style Selector="Border.CyberContainer">
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundColor}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.3" />
+            </Transitions>
+        </Setter>
+    </Style>
+    
+    <Style Selector="Border.CyberContainer.dragging">
+        <Setter Property="BorderBrush" Value="#00ffd0" />
+    </Style>
+    
+    <Style Selector="Border.Dropzone.dragging">
+        <Style.Animations>
+            <Animation Duration="0:0:2" IterationCount="Infinite">
+                <KeyFrame KeyTime="0:0:0">
+                    <Setter Property="Opacity" Value="1.0" />
+                </KeyFrame>
+                <KeyFrame KeyTime="0:0:1">
+                    <Setter Property="Opacity" Value="0.6" />
+                </KeyFrame>
+                <KeyFrame KeyTime="0:0:2">
+                    <Setter Property="Opacity" Value="1.0" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+
+    <Style Selector="Button.CyberBtn">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="24,12" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.2" />
+                <BrushTransition Property="Foreground" Duration="0:0:0.2" />
+            </Transitions>
+        </Setter>
+    </Style>
+    
+    <Style Selector="Button.CyberBtn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BorderColor10}" />
+        <Setter Property="BorderBrush" Value="#00ffd0" />
+        <Setter Property="Foreground" Value="#00ffd0" />
+    </Style>
+    
+    <Style Selector="Button.CyberBtn.Selected">
+        <Setter Property="BorderBrush" Value="#00ffd0" />
+        <Setter Property="Foreground" Value="#00ffd0" />
+        <Setter Property="Background" Value="#1000ffd0" />
+    </Style>
+
+    <Style Selector="Button.CyberBtnPrimary">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="#00ffd0" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="#00ffd0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="32,16" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.2" />
+                <BrushTransition Property="Foreground" Duration="0:0:0.2" />
+            </Transitions>
+        </Setter>
+    </Style>
+    
+    <Style Selector="Button.CyberBtnPrimary:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#00ffd0" />
+        <Setter Property="BorderBrush" Value="#00ffd0" />
+        <Setter Property="Foreground" Value="#000000" />
+    </Style>
+
+    <Style Selector="Border.CyberStatus">
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="Background" Value="{DynamicResource BorderColor10}" />
+    </Style>
+
+    <Style Selector="Border.CyberSidePanel">
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="BorderThickness" Value="0,0,1,0" />
+        <Setter Property="Padding" Value="32" />
+    </Style>
+
+    <!-- Animations -->
+    <Style Selector="Border.animate-pulse">
+        <Style.Animations>
+            <Animation Duration="0:0:1" IterationCount="Infinite">
+                <KeyFrame KeyTime="0:0:0">
+                    <Setter Property="Opacity" Value="1.0" />
+                </KeyFrame>
+                <KeyFrame KeyTime="0:0:0.5">
+                    <Setter Property="Opacity" Value="0.4" />
+                </KeyFrame>
+                <KeyFrame KeyTime="0:0:1">
+                    <Setter Property="Opacity" Value="1.0" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+
+    <Style Selector="Arc.animate-rotate">
+        <Style.Animations>
+            <Animation Duration="0:0:2" IterationCount="Infinite">
+                <KeyFrame KeyTime="0:0:0">
+                    <Setter Property="StartAngle" Value="0" />
+                </KeyFrame>
+                <KeyFrame KeyTime="0:0:2">
+                    <Setter Property="StartAngle" Value="360" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+
+    <!-- DataGrid Cyber Style -->
+    <Style Selector="DataGrid">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+        <Setter Property="Background" Value="{DynamicResource BorderColor10}" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedColor}" />
+        <Setter Property="Height" Value="40" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="DataGridRow:pointerover /template/ Rectangle#Background">
+        <Setter Property="Fill" Value="{DynamicResource BorderColor10}" />
+    </Style>
+    <Style Selector="DataGridRow:selected /template/ Rectangle#Background">
+        <Setter Property="Fill" Value="#2000ffd0" />
+    </Style>
+
+</Styles>

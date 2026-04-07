@@ -1,0 +1,60 @@
+# Build output
+bin/
+obj/
+out/
+artifacts/
+publish/
+
+# User-specific files
+*.user
+*.rsuser
+*.suo
+
+# IDE / Editor
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Rider
+_ReSharper*/
+*.DotSettings.user
+
+# Visual Studio cache
+*.VC.db
+*.VC.VC.opendb
+
+# .NET test results and coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage/
+coverage.cobertura.xml
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+.nuget/
+project.lock.json
+project.fragment.lock.json
+
+# Logs
+*.log
+logs/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Avalonia generated/cache
+Avalonia.Generators/
+
+# Optional local env/config
+.env
+.env.*
+
+data/
