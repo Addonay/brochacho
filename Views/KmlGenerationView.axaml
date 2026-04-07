@@ -42,6 +42,36 @@
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <Style Selector="CheckBox.ModeToggle">
+            <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#00ffd0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="AutoCompleteBox.MappingSearch">
+            <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}" />
+            <Setter Property="Padding" Value="16,10" />
+            <Setter Property="MinimumPrefixLength" Value="0" />
+            <Setter Property="MinimumPopulateDelay" Value="0:0:0" />
+            <Setter Property="FilterMode" Value="Contains" />
+            <Setter Property="IsTextCompletionEnabled" Value="False" />
+            <Setter Property="MaxDropDownHeight" Value="360" />
+        </Style>
+        <Style Selector="TextBox.MappingFilter">
+            <Setter Property="FontFamily" Value="{StaticResource CyberFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}" />
+            <Setter Property="Padding" Value="16,10" />
+        </Style>
     </UserControl.Styles>
 
     <Grid Background="Transparent">
@@ -128,9 +158,15 @@
                                             <TextBlock Text="CLICK TO BROWSE FOR PAYLOAD" FontFamily="{StaticResource CyberFont}" FontSize="12" Foreground="{DynamicResource MutedColor}" HorizontalAlignment="Center" />
                                         </StackPanel>
 
-                                        <Button Content="BROWSE_FILES" Click="SelectWorkbook_OnClick" 
+                                        <Button Click="SelectWorkbook_OnClick" 
                                                 Background="Transparent" BorderBrush="#00ffd0" BorderThickness="1" Foreground="#00ffd0" 
-                                                Padding="32,16" FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Cursor="Hand" />
+                                                Padding="32,16" FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Cursor="Hand">
+                                            <TextBlock Text="BROWSE_FILES"
+                                                       FontFamily="{StaticResource CyberFont}"
+                                                       FontSize="14"
+                                                       FontWeight="Bold"
+                                                       Foreground="#00ffd0" />
+                                        </Button>
                                         
                                         <Border BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="16,6" HorizontalAlignment="Center" Background="{DynamicResource BorderColor10}">
                                             <TextBlock Text="ACCEPTED_EXT: .XLSX .XLS .CSV" FontFamily="{StaticResource CyberFont}" FontSize="10" Foreground="{DynamicResource MutedColor}" />
@@ -174,7 +210,7 @@
                     </Grid>
 
                     <!-- MAPPING STEP -->
-                    <Grid IsVisible="{Binding IsMappingStep}" RowDefinitions="Auto, *, Auto">
+                    <Grid IsVisible="{Binding IsMappingStep}" RowDefinitions="Auto, Auto, *, Auto">
                         <Border Grid.Row="0" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="32,24" Background="{DynamicResource BorderColor10}">
                             <Grid ColumnDefinitions="*, Auto">
                                 <StackPanel Spacing="4">
@@ -188,7 +224,34 @@
                             </Grid>
                         </Border>
 
-                        <ScrollViewer Grid.Row="1" Padding="32">
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="32,16" Background="{DynamicResource BorderColor10}">
+                            <Grid ColumnDefinitions="Auto, *, Auto" ColumnSpacing="12">
+                                <TextBlock Text="SEARCH_>"
+                                           FontFamily="{StaticResource CyberFont}"
+                                           FontSize="12"
+                                           Foreground="#00ffd0"
+                                           VerticalAlignment="Center" />
+                                <TextBox Grid.Column="1"
+                                         Classes="MappingFilter"
+                                         Text="{Binding MappingSearchQuery, Mode=TwoWay}"
+                                         Watermark="SEARCH_COLUMNS" />
+                                <Button Grid.Column="2"
+                                        Command="{Binding ClearMappingSearchCommand}"
+                                        IsVisible="{Binding HasMappingSearchQuery}"
+                                        Background="Transparent"
+                                        BorderBrush="{DynamicResource BorderColor}"
+                                        BorderThickness="1"
+                                        Padding="12,10"
+                                        Cursor="Hand">
+                                    <TextBlock Text="CLEAR"
+                                               FontFamily="{StaticResource CyberFont}"
+                                               FontSize="10"
+                                               Foreground="{DynamicResource ForegroundColor}" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <ScrollViewer Grid.Row="2" Padding="32">
                             <ItemsControl ItemsSource="{Binding FieldMappings}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -196,25 +259,50 @@
                                             <Grid ColumnDefinitions="*, 350">
                                                 <StackPanel Spacing="6" VerticalAlignment="Center">
                                                     <StackPanel Orientation="Horizontal" Spacing="12">
-                                                        <TextBlock Text="{Binding TargetField}" FontFamily="{StaticResource CyberFont}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource ForegroundColor}" />
-                                                        <Border IsVisible="{Binding IsRequired}" Background="#20ff0055" BorderBrush="#ff0055" BorderThickness="1" Padding="6,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding SourceColumn}"
+                                                                   FontFamily="{StaticResource CyberFont}"
+                                                                   FontSize="16"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="{DynamicResource ForegroundColor}" />
+                                                        <Border IsVisible="{Binding IsMappedToRequiredField}"
+                                                                Background="#20ff0055"
+                                                                BorderBrush="#ff0055"
+                                                                BorderThickness="1"
+                                                                Padding="6,2"
+                                                                VerticalAlignment="Center">
                                                             <TextBlock Text="REQ" FontFamily="{StaticResource CyberFont}" FontSize="10" Foreground="#ff0055" FontWeight="Bold" />
                                                         </Border>
                                                     </StackPanel>
-                                                    <TextBlock Text="{Binding Description}" FontFamily="{StaticResource CyberFont}" Foreground="{DynamicResource MutedColor}" FontSize="12" />
+                                                    <TextBlock Text="{Binding SampleValue, StringFormat='SAMPLE: {0}'}"
+                                                               FontFamily="{StaticResource CyberFont}"
+                                                               Foreground="{DynamicResource MutedColor}"
+                                                               FontSize="12"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxWidth="760" />
                                                 </StackPanel>
                                                 
-                                                <Grid Grid.Column="1" ColumnDefinitions="Auto, *">
+                                                <Grid Grid.Column="1" ColumnDefinitions="Auto, *, Auto" ColumnSpacing="10">
                                                     <TextBlock Text="MAP_TO_>" FontFamily="{StaticResource CyberFont}" FontSize="12" Foreground="#00ffd0" VerticalAlignment="Center" Margin="0,0,16,0" />
-                                                    <ComboBox Grid.Column="1" 
-                                                              HorizontalAlignment="Stretch" 
-                                                              ItemsSource="{Binding AvailableSourceColumns}"
-                                                              SelectedItem="{Binding SelectedSourceColumn, Mode=TwoWay}"
-                                                              PlaceholderText="[ UNMAPPED ]"
-                                                              FontFamily="{StaticResource CyberFont}" FontSize="12"
-                                                              BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Background="Transparent"
-                                                              Padding="16,10">
-                                                    </ComboBox>
+                                                    <AutoCompleteBox Grid.Column="1"
+                                                                     Classes="MappingSearch"
+                                                                     HorizontalAlignment="Stretch"
+                                                                     ItemsSource="{Binding AvailableTargetFields}"
+                                                                     SelectedItem="{Binding SelectedTargetField, Mode=TwoWay}"
+                                                                     Text="{Binding SearchText, Mode=TwoWay}"
+                                                                     Watermark="[ UNMAPPED ]" />
+                                                    <Button Grid.Column="2"
+                                                            Command="{Binding ClearMappingCommand}"
+                                                            IsVisible="{Binding HasSelectedTargetField}"
+                                                            Background="Transparent"
+                                                            BorderBrush="{DynamicResource BorderColor}"
+                                                            BorderThickness="1"
+                                                            Padding="10,10"
+                                                            Cursor="Hand">
+                                                        <TextBlock Text="CLEAR"
+                                                                   FontFamily="{StaticResource CyberFont}"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource MutedColor}" />
+                                                    </Button>
                                                 </Grid>
                                             </Grid>
                                         </Border>
@@ -223,7 +311,7 @@
                             </ItemsControl>
                         </ScrollViewer>
 
-                        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="32,24" Background="{DynamicResource BorderColor10}">
+                        <Border Grid.Row="3" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="32,24" Background="{DynamicResource BorderColor10}">
                             <Grid ColumnDefinitions="Auto, *, Auto">
                                 <Button Content="&lt; BACK" Command="{Binding BackToUploadCommand}" 
                                         Background="Transparent" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Foreground="{DynamicResource MutedColor}" 
@@ -232,12 +320,28 @@
                                 <StackPanel Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Orientation="Horizontal" Spacing="16">
                                     <TextBlock Text="{Binding MappedFieldCount, StringFormat='MAPPED: {0}'}" FontFamily="{StaticResource CyberFont}" FontSize="14" Foreground="{DynamicResource ForegroundColor}" />
                                     <TextBlock Text="/" FontFamily="{StaticResource CyberFont}" FontSize="14" Foreground="{DynamicResource MutedColor}" />
-                                    <TextBlock Text="{Binding FieldMappings.Count}" FontFamily="{StaticResource CyberFont}" FontSize="14" Foreground="{DynamicResource MutedColor}" />
+                                    <TextBlock Text="{Binding TotalSourceColumnCount}" FontFamily="{StaticResource CyberFont}" FontSize="14" Foreground="{DynamicResource MutedColor}" />
                                 </StackPanel>
                                 
-                                <Button Content="GENERATE_KML &gt;" Command="{Binding GenerateKmlCommand}" 
-                                        Background="#00ffd0" BorderThickness="0" Foreground="#000000" 
-                                        Padding="32,12" FontFamily="{StaticResource CyberFont}" FontSize="12" FontWeight="Bold" Cursor="Hand" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="16">
+                                    <Button Command="{Binding GenerateKmlCommand}" 
+                                            Background="#00ffd0" BorderThickness="0" Foreground="#000000" 
+                                            Padding="32,12" FontFamily="{StaticResource CyberFont}" FontSize="12" FontWeight="Bold" Cursor="Hand">
+                                        <TextBlock Text="GENERATE_KML &gt;"
+                                                   FontFamily="{StaticResource CyberFont}"
+                                                   FontSize="12"
+                                                   FontWeight="Bold"
+                                                   Foreground="#000000" />
+                                    </Button>
+                                    <CheckBox Classes="ModeToggle"
+                                              IsChecked="{Binding SplitFiles, Mode=TwoWay}"
+                                              VerticalAlignment="Center">
+                                        <TextBlock Text="SPLIT_FILES"
+                                                   FontFamily="{StaticResource CyberFont}"
+                                                   FontSize="12"
+                                                   Foreground="#00ffd0" />
+                                    </CheckBox>
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </Grid>
@@ -249,7 +353,7 @@
                         </Border>
                         
                         <StackPanel Spacing="16" Width="500">
-                            <TextBlock Text="GENERATING_ARCHIVE" FontFamily="{StaticResource CyberFont}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource ForegroundColor}" HorizontalAlignment="Center" />
+                            <TextBlock Text="GENERATING_EXPORT" FontFamily="{StaticResource CyberFont}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource ForegroundColor}" HorizontalAlignment="Center" />
                             <TextBlock Text="{Binding ProgressStatus}" FontFamily="{StaticResource CyberFont}" FontSize="14" Foreground="{DynamicResource MutedColor}" HorizontalAlignment="Center" />
                             
                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressValue, Mode=OneWay}" Height="4" Margin="0,16" Foreground="#00ffd0" Background="{DynamicResource BorderColor10}" ShowProgressText="False" />
@@ -263,7 +367,7 @@
                         <Border Grid.Row="0" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="32,24" Background="{DynamicResource BorderColor10}">
                             <StackPanel Spacing="4">
                                 <TextBlock Text="STEP_4/4: COMPLETION" FontFamily="{StaticResource CyberFont}" FontSize="12" Foreground="{DynamicResource MutedColor}" />
-                                <TextBlock Text="ARCHIVE_READY" FontFamily="{StaticResource CyberFont}" FontSize="32" FontWeight="Bold" Foreground="#00ffd0" />
+                                <TextBlock Text="{Binding ResultHeadline}" FontFamily="{StaticResource CyberFont}" FontSize="32" FontWeight="Bold" Foreground="#00ffd0" />
                             </StackPanel>
                         </Border>
 
@@ -288,7 +392,7 @@
                                     </DataGrid.Styles>
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="FILE_NAME" Binding="{Binding Name, Mode=OneWay}" Width="*" />
-                                        <DataGridTextColumn Header="SPECTRUM" Binding="{Binding Spectrum, StringFormat='{}{0} MHz', Mode=OneWay}" Width="120" Foreground="#00ffd0" />
+                                        <DataGridTextColumn Header="SPECTRUM" Binding="{Binding SpectrumDisplay, Mode=OneWay}" Width="120" Foreground="#00ffd0" />
                                         <DataGridTextColumn Header="POINTS" Binding="{Binding PointCount, Mode=OneWay}" Width="100" />
                                         <DataGridTextColumn Header="SECTORS" Binding="{Binding SectorCount, Mode=OneWay}" Width="100" />
                                         <DataGridTextColumn Header="SIZE" Binding="{Binding FormattedSize, Mode=OneWay}" Width="100" Foreground="{DynamicResource MutedColor}" />
@@ -312,21 +416,32 @@
                                                 <TextBlock Grid.Column="1" Text="{Binding TotalRows}" FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" Foreground="#00ffd0" />
                                             </Grid>
                                             <Grid ColumnDefinitions="*, Auto">
-                                                <TextBlock Text="ARCHIVE_SIZE" FontFamily="{StaticResource CyberFont}" FontSize="12" Foreground="{DynamicResource MutedColor}" />
+                                                <TextBlock Text="{Binding ResultSizeLabel}" FontFamily="{StaticResource CyberFont}" FontSize="12" Foreground="{DynamicResource MutedColor}" />
                                                 <TextBlock Grid.Column="1" Text="{Binding ResultFileSize}" FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" Foreground="#00ffd0" />
                                             </Grid>
                                         </StackPanel>
                                     </Border>
 
                                     <StackPanel Spacing="16">
-                                        <Button Content="DOWNLOAD_ZIP" Click="DownloadArchive_OnClick" 
+                                        <Button Click="DownloadOutput_OnClick" 
                                                 Background="#00ffd0" BorderThickness="0" Foreground="#000000" 
                                                 Padding="0,20" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                                FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" Cursor="Hand" />
-                                        <Button Content="NEW_SESSION" Command="{Binding StartNewSessionCommand}" 
+                                                FontFamily="{StaticResource CyberFont}" FontSize="14" FontWeight="Bold" Cursor="Hand">
+                                            <TextBlock Text="{Binding SaveOutputButtonText}"
+                                                       FontFamily="{StaticResource CyberFont}"
+                                                       FontSize="14"
+                                                       FontWeight="Bold"
+                                                       Foreground="#000000" />
+                                        </Button>
+                                        <Button Command="{Binding StartNewSessionCommand}" 
                                                 Background="Transparent" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Foreground="{DynamicResource ForegroundColor}" 
                                                 Padding="0,16" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                                FontFamily="{StaticResource CyberFont}" FontSize="12" Cursor="Hand" />
+                                                FontFamily="{StaticResource CyberFont}" FontSize="12" Cursor="Hand">
+                                            <TextBlock Text="NEW_SESSION"
+                                                       FontFamily="{StaticResource CyberFont}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource ForegroundColor}" />
+                                        </Button>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

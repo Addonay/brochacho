@@ -12,6 +12,16 @@ public enum KmlProgressPhase
     Zipping
 }
 
+public enum KmlOutputKind
+{
+    KmlFile,
+    ZipArchive
+}
+
+public sealed record KmlGenerationOptions(
+    bool SplitFiles = true
+);
+
 public sealed record KmlWorkbookInspection(
     string FileName,
     string SheetName,
@@ -33,19 +43,20 @@ public sealed record KmlGenerationProgress(
 
 public sealed record KmlGeneratedFileResult(
     string Name,
-    string Spectrum,
+    string? Spectrum,
     int PointCount,
     int SectorCount,
     long SizeBytes)
 {
-    public string SpectrumDisplay => $"{Spectrum} MHz";
+    public string SpectrumDisplay => string.IsNullOrWhiteSpace(Spectrum) ? "COMBINED" : $"{Spectrum} MHz";
 
     public string FormattedSize => KmlDefinitions.FormatBytes(SizeBytes);
 }
 
 public sealed record KmlGenerationResult(
-    string ArchiveName,
-    byte[] ArchiveBytes,
+    string OutputName,
+    byte[] OutputBytes,
+    KmlOutputKind OutputKind,
     IReadOnlyList<KmlGeneratedFileResult> Files,
     int TotalRows,
     int PointOnlyRows,

@@ -16,6 +16,13 @@ public sealed class KmlWorkbookProcessor
     private const int SectorArcSteps = 32;
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     private static readonly UTF8Encoding Utf8WithoutBom = new(false);
+    private static readonly StringComparer LegacySiteComparer = StringComparer.CurrentCulture;
+    private const string CombinedOutputFileName = "output.kml";
+    private const string DefaultSpectrum = "700";
+    private const double DefaultCoordinate = 0d;
+    private const double DefaultSectorAzimuth = 32.5d;
+    private const double DefaultSectorRange = 500d;
+    private const double DefaultSectorHbw = 65d;
 
     // ──────────────────────────────────────────────
     //  All 10 styles from Form.cs (exact colors)
@@ -161,6 +168,7 @@ public sealed class KmlWorkbookProcessor
         string fileName,
         IReadOnlyDictionary<KmlFieldKey, string?> mapping,
         int expectedRowCount,
+        KmlGenerationOptions options,
         IProgress<KmlGenerationProgress>? progress = null)
     {
         using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -168,7 +176,7 @@ public sealed class KmlWorkbookProcessor
 
         if (!reader.Read())
         {
-            return CreateEmptyResult(fileName);
+            return CreateEmptyResult(fileName, options);
         }
 
         var headers = ReadHeaders(reader);
@@ -222,82 +230,123 @@ public sealed class KmlWorkbookProcessor
             }
         }
 
-        // ── Phase 2: Build KML from aggregated sites ──
-        var documents = new Dictionary<string, SpectrumDocumentBuilder>(StringComparer.Ordinal);
+        // ── Phase 2: Build KML from aggregated sites using Form.cs ordering ──
+        var orderedRows = aggregated.Values
+            .Select(static site => site.ToNormalizedRow())
+            .OrderBy(static row => row.CellName, LegacySiteComparer)
+            .ThenBy(static row => row.Spectrum, LegacySiteComparer)
+            .ToArray();
 
-        var siteIndex = 0;
-        var totalSites = aggregated.Count;
-        foreach (var site in aggregated.Values)
+        if (options.SplitFiles)
         {
-            var row = site.ToNormalizedRow();
-            var document = GetOrCreateDocument(documents, row.Spectrum);
-            document.AppendPoint(row);
+            var documents = new Dictionary<string, KmlDocumentBuilder>(StringComparer.Ordinal);
+            var siteIndex = 0;
+            var totalSites = orderedRows.Length;
 
-            if (!document.AppendSector(row))
+            foreach (var row in orderedRows)
             {
-                pointOnlyRows += 1;
+                var document = GetOrCreateDocument(documents, row.Spectrum);
+                document.AppendPoint(row);
+
+                if (!document.AppendSector(row))
+                {
+                    pointOnlyRows += 1;
+                }
+
+                siteIndex += 1;
+                if (siteIndex % 256 == 0)
+                {
+                    ReportProgress(
+                        progress,
+                        KmlProgressPhase.BuildingFiles,
+                        $"Building KML — {siteIndex:N0} / {totalSites:N0} sites",
+                        siteIndex,
+                        totalSites,
+                        row.Spectrum);
+                }
             }
 
-            siteIndex += 1;
-            if (siteIndex % 256 == 0)
+            ReportProgress(
+                progress,
+                KmlProgressPhase.BuildingFiles,
+                documents.Count == 0 ? "No valid rows were available for KML generation" : "Finalizing grouped KML files",
+                Math.Min(totalRows, totalForProgress),
+                totalForProgress,
+                null);
+
+            var generatedFiles = new List<KmlGeneratedFileResult>(documents.Count);
+            using var archiveStream = new MemoryStream();
+            using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, true))
             {
-                ReportProgress(
-                    progress,
-                    KmlProgressPhase.BuildingFiles,
-                    $"Building KML — {siteIndex:N0} / {totalSites:N0} sites",
-                    siteIndex,
-                    totalSites,
-                    row.Spectrum);
+                var orderedDocuments = documents.Values
+                    .OrderBy(static document => SpectrumSortKey(document.Spectrum))
+                    .ThenBy(static document => document.Spectrum, StringComparer.Ordinal)
+                    .ToArray();
+                var totalDocuments = Math.Max(orderedDocuments.Length, 1);
+
+                for (var index = 0; index < orderedDocuments.Length; index += 1)
+                {
+                    var document = orderedDocuments[index];
+                    ReportProgress(
+                        progress,
+                        KmlProgressPhase.Zipping,
+                        $"Packaging ZIP archive for {document.Spectrum} MHz",
+                        index,
+                        totalDocuments,
+                        document.Spectrum);
+
+                    generatedFiles.Add(document.WriteToArchive(archive));
+                }
             }
-        }
 
-        if (pointOnlyRows > 0)
-        {
-            warnings.Add($"{pointOnlyRows} rows were exported as points only because sector geometry was incomplete.");
-        }
+            ReportProgress(progress, KmlProgressPhase.Zipping, "ZIP archive ready", 1, 1, null);
 
-        if (skippedRows > warnings.Count(warning => warning.StartsWith("Skipped row ", StringComparison.Ordinal)))
-        {
-            var additionalSkipped = skippedRows - warnings.Count(warning => warning.StartsWith("Skipped row ", StringComparison.Ordinal));
-            warnings.Add($"{additionalSkipped} more rows were skipped for missing required mapped values.");
+            if (skippedRows > 0)
+            {
+                warnings.Add($"{skippedRows} rows were skipped because every mapped field in the row was empty.");
+            }
+
+            return new KmlGenerationResult(
+                $"{Path.GetFileNameWithoutExtension(fileName)}-kml.zip",
+                archiveStream.ToArray(),
+                KmlOutputKind.ZipArchive,
+                generatedFiles,
+                totalRows,
+                pointOnlyRows,
+                skippedRows,
+                DateTimeOffset.UtcNow,
+                warnings);
         }
 
         ReportProgress(
             progress,
             KmlProgressPhase.BuildingFiles,
-            documents.Count == 0 ? "No valid rows were available for KML generation" : "Finalizing grouped KML files",
+            "Finalizing legacy-compatible KML file",
             Math.Min(totalRows, totalForProgress),
             totalForProgress,
             null);
 
-        var generatedFiles = new List<KmlGeneratedFileResult>(documents.Count);
-        using var archiveStream = new MemoryStream();
-        using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, true))
+        var combinedDocument = new KmlDocumentBuilder(CombinedOutputFileName, null);
+        foreach (var row in orderedRows)
         {
-            var orderedDocuments = documents.Values.OrderBy(static document => document.Spectrum, StringComparer.Ordinal).ToArray();
-            var totalDocuments = Math.Max(orderedDocuments.Length, 1);
-
-            for (var index = 0; index < orderedDocuments.Length; index += 1)
+            combinedDocument.AppendPoint(row);
+            if (!combinedDocument.AppendSector(row))
             {
-                var document = orderedDocuments[index];
-                ReportProgress(
-                    progress,
-                    KmlProgressPhase.Zipping,
-                    $"Packaging ZIP archive for {document.Spectrum} MHz",
-                    index,
-                    totalDocuments,
-                    document.Spectrum);
-
-                generatedFiles.Add(document.WriteToArchive(archive));
+                pointOnlyRows += 1;
             }
         }
 
-        ReportProgress(progress, KmlProgressPhase.Zipping, "ZIP archive ready", 1, 1, null);
+        var builtFile = combinedDocument.BuildFile();
+        if (skippedRows > 0)
+        {
+            warnings.Add($"{skippedRows} rows were skipped because every mapped field in the row was empty.");
+        }
 
         return new KmlGenerationResult(
-            $"{Path.GetFileNameWithoutExtension(fileName)}-kml.zip",
-            archiveStream.ToArray(),
-            generatedFiles,
+            builtFile.Name,
+            builtFile.Bytes,
+            KmlOutputKind.KmlFile,
+            [builtFile.ToGeneratedFileResult()],
             totalRows,
             pointOnlyRows,
             skippedRows,
@@ -309,11 +358,16 @@ public sealed class KmlWorkbookProcessor
     //  Helpers — reading
     // ──────────────────────────────────────────────
 
-    private static KmlGenerationResult CreateEmptyResult(string fileName)
+    private static KmlGenerationResult CreateEmptyResult(string fileName, KmlGenerationOptions options)
     {
+        var outputKind = options.SplitFiles ? KmlOutputKind.ZipArchive : KmlOutputKind.KmlFile;
+        var outputName = options.SplitFiles
+            ? $"{Path.GetFileNameWithoutExtension(fileName)}-kml.zip"
+            : CombinedOutputFileName;
         return new KmlGenerationResult(
-            $"{Path.GetFileNameWithoutExtension(fileName)}-kml.zip",
+            outputName,
             [],
+            outputKind,
             [],
             0,
             0,
@@ -371,8 +425,8 @@ public sealed class KmlWorkbookProcessor
             $"Required mappings are missing or invalid: {string.Join(", ", missingRequired)}.");
     }
 
-    private static SpectrumDocumentBuilder GetOrCreateDocument(
-        IDictionary<string, SpectrumDocumentBuilder> documents,
+    private static KmlDocumentBuilder GetOrCreateDocument(
+        IDictionary<string, KmlDocumentBuilder> documents,
         string spectrum)
     {
         if (documents.TryGetValue(spectrum, out var existing))
@@ -380,9 +434,14 @@ public sealed class KmlWorkbookProcessor
             return existing;
         }
 
-        var created = new SpectrumDocumentBuilder(spectrum);
+        var created = new KmlDocumentBuilder($"kml-{spectrum}.kml", spectrum);
         documents[spectrum] = created;
         return created;
+    }
+
+    private static int SpectrumSortKey(string? spectrum)
+    {
+        return int.TryParse(spectrum, NumberStyles.Integer, Inv, out var parsed) ? parsed : int.MaxValue;
     }
 
     // ──────────────────────────────────────────────
@@ -396,6 +455,12 @@ public sealed class KmlWorkbookProcessor
         ICollection<string> warnings,
         ref int skippedRows)
     {
+        if (!HasAnyMappedValue(reader, indices))
+        {
+            skippedRows += 1;
+            return null;
+        }
+
         var spectrum = KmlDefinitions.NormalizeSpectrum(ValueAt(reader, indices, KmlFieldKey.Spectrum));
         var cellName = StringValue(ValueAt(reader, indices, KmlFieldKey.CellName));
         var cellId = StringValue(ValueAt(reader, indices, KmlFieldKey.CellId));
@@ -403,35 +468,20 @@ public sealed class KmlWorkbookProcessor
         var latitude = NumberValue(ValueAt(reader, indices, KmlFieldKey.Latitude));
         var longitude = NumberValue(ValueAt(reader, indices, KmlFieldKey.Longitude));
 
-        if (string.IsNullOrWhiteSpace(spectrum) ||
-            string.IsNullOrWhiteSpace(cellName) ||
-            string.IsNullOrWhiteSpace(cellId) ||
-            string.IsNullOrWhiteSpace(siteId) ||
-            latitude is null ||
-            longitude is null)
-        {
-            skippedRows += 1;
-            if (warnings.Count < 10)
-            {
-                warnings.Add($"Skipped row {rowNumber} due to missing required mapped values.");
-            }
-
-            return null;
-        }
-
         var dlRaw = NumberValue(ValueAt(reader, indices, KmlFieldKey.DlUserThroughput));
-        var dlMbps = dlRaw / 1000d;
+        var dlMbps = dlRaw / 1000d ?? 0d;
         var volume = NumberValue(ValueAt(reader, indices, KmlFieldKey.TotalDataVolume));
         var bandwidthStr = StringValue(ValueAt(reader, indices, KmlFieldKey.Bandwidth));
-        var bandwidthNum = ParseBandwidth(bandwidthStr);
-        double? trafficPerMhz = (volume is not null && bandwidthNum is > 0) ? volume / bandwidthNum : null;
+        var bandwidthNum = ParseBandwidth(bandwidthStr) ?? 0d;
+        var volumeValue = volume ?? 0d;
+        var trafficPerMhz = bandwidthNum > 0 ? volumeValue / bandwidthNum : 0d;
 
         return new NormalizedRow(
             CellName: cellName,
-            Spectrum: spectrum,
-            Latitude: latitude.Value,
-            Longitude: longitude.Value,
-            UseLowStyle: dlMbps is < 3d,
+            Spectrum: string.IsNullOrWhiteSpace(spectrum) ? DefaultSpectrum : spectrum,
+            Latitude: latitude ?? DefaultCoordinate,
+            Longitude: longitude ?? DefaultCoordinate,
+            UseLowStyle: dlMbps < 3d,
             // identifiers
             CellId: cellId,
             SiteId: siteId,
@@ -450,16 +500,18 @@ public sealed class KmlWorkbookProcessor
             SiteStatus: StringValue(ValueAt(reader, indices, KmlFieldKey.SiteStatus)),
             Vendor: StringValue(ValueAt(reader, indices, KmlFieldKey.Vendor)),
             Bandwidth: bandwidthStr,
+            BandwidthValue: bandwidthNum,
             // performance
             Availability: NumberValue(ValueAt(reader, indices, KmlFieldKey.Availability)),
             Volume: volume,
-            SpeedMbps: dlMbps,
+            BaseSpeedMbps: dlMbps,
+            AverageSpeedMbps: dlMbps,
             PsDrop: NumberValue(ValueAt(reader, indices, KmlFieldKey.PsDropCallRate)),
             TrafficPerMhz: trafficPerMhz,
             // sector geometry
-            Azimuth: NumberValue(ValueAt(reader, indices, KmlFieldKey.Azimuth)),
-            SectorRange: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorRange)),
-            SectorHbw: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorHbw)),
+            Azimuth: NumberValue(ValueAt(reader, indices, KmlFieldKey.Azimuth)) ?? DefaultSectorAzimuth,
+            SectorRange: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorRange)) ?? DefaultSectorRange,
+            SectorHbw: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorHbw)) ?? DefaultSectorHbw,
             SectorAbh: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorAbh)),
             SectorMTilt: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorMTilt)),
             SectorETilt: NumberValue(ValueAt(reader, indices, KmlFieldKey.SectorETilt)),
@@ -481,27 +533,27 @@ public sealed class KmlWorkbookProcessor
         sb.Append("description <br/>");
         sb.Append("<br/><i>l_CellID:  ").Append(r.CellId).Append("</i>");
         sb.Append("<br/>SiteID:  ").Append(r.CellName);
-        if (r.WCell.Length > 0) sb.Append("<br/>WCell:  ").Append(r.WCell);
+        sb.Append("<br/>WCell:  ").Append(r.WCell);
         sb.Append("<br/>SITE_NAME:  ").Append(r.PhysicalSiteId);
-        if (r.Foe.Length > 0) sb.Append("<br/>FOE:  ").Append(r.Foe);
-        if (r.County.Length > 0) sb.Append("<br/>TAC:  ").Append(r.County);
+        sb.Append("<br/>FOE:  ").Append(r.Foe);
+        sb.Append("<br/>TAC:  ").Append(r.County);
         sb.Append("<br/>CI:  ").Append(r.UniqueId);
-        if (r.MimoConfig.Length > 0) sb.Append("<br/>xTxR:  ").Append(r.MimoConfig);
-        if (r.SitePreference.Length > 0) sb.Append("<br/>Site_Prefence:  ").Append(r.SitePreference);
-        if (r.Region.Length > 0) sb.Append("<br/>REGION:  ").Append(r.Region);
-        if (r.Carriers.Length > 0) sb.Append("<br/>Carrier_Count:  ").Append(r.Carriers);
-        if (r.MacroIbs.Length > 0) sb.Append("<br/>Macro_IBS:  ").Append(r.MacroIbs);
-        if (r.MimoConfig.Length > 0) sb.Append("<br/>Configuration:  ").Append(r.MimoConfig);
-        if (r.OnairDate.Length > 0) sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
-        if (r.SiteStatus.Length > 0) sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
+        sb.Append("<br/>xTxR:  ").Append(r.MimoConfig);
+        sb.Append("<br/>Site_Prefence:  ").Append(r.SitePreference);
+        sb.Append("<br/>REGION:  ").Append(r.Region);
+        sb.Append("<br/>Carrier_Count:  ").Append(r.Carriers);
+        sb.Append("<br/>Macro_IBS:  ").Append(r.MacroIbs);
+        sb.Append("<br/>Configuration:  ").Append(r.MimoConfig);
+        sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
+        sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
         sb.Append("<br/>Spectrum:  ").Append(r.Spectrum);
-        if (r.Bandwidth.Length > 0) sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
-        if (r.Vendor.Length > 0) sb.Append("<br/>vendor  ").Append(r.Vendor);
+        sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
+        sb.Append("<br/>vendor  ").Append(r.Vendor);
         sb.Append("<br/>RNA:  ").Append(r.Availability?.ToString(Inv) ?? "0");
         sb.Append("<br/>Data Volume (MB):  ").Append(r.Volume?.ToString(Inv) ?? "0");
-        sb.Append("<br/>Speed-avg (Mbps) :  ").Append(r.SpeedMbps?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Speed-avg (Mbps) :  ").Append(r.AverageSpeedMbps.ToString(Inv));
         sb.Append("<br/>PS_Drop :  ").Append(r.PsDrop?.ToString(Inv) ?? "0");
-        sb.Append("<br/>Trafficpermhz: ").Append(r.TrafficPerMhz?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Trafficpermhz: ").Append(r.TrafficPerMhz.ToString(Inv));
         return sb.ToString();
     }
 
@@ -512,26 +564,26 @@ public sealed class KmlWorkbookProcessor
         sb.Append("description <br/>");
         sb.Append("<br/><i>l_CellID:  ").Append(r.CellId).Append("</i>");
         sb.Append("<br/>SiteID:  ").Append(r.CellName);
-        if (r.WCell.Length > 0) sb.Append("<br/>WCell:  ").Append(r.WCell);
+        sb.Append("<br/>WCell:  ").Append(r.WCell);
         sb.Append("<br/>SITE_NAME:  ").Append(r.PhysicalSiteId);
         sb.Append("<br/>");
         sb.Append("<br/>Spectrum:  ").Append(r.Spectrum);
-        if (r.Bandwidth.Length > 0) sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
-        sb.Append("<br/>Sec-Azmuth:  ").Append(r.Azimuth?.ToString(Inv) ?? "0");
-        sb.Append("<br/>Sec-range:  ").Append(r.SectorRange?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Bandwidth:  ").Append(r.Bandwidth);
+        sb.Append("<br/>Sec-Azmuth:  ").Append(r.Azimuth.ToString(Inv));
+        sb.Append("<br/>Sec-range:  ").Append(r.SectorRange.ToString(Inv));
         sb.Append("<br/>ABH:  ").Append(r.SectorAbh?.ToString(Inv) ?? "0");
         sb.Append("<br/>M Tilt:  ").Append(r.SectorMTilt?.ToString(Inv) ?? "0");
         sb.Append("<br/>E Tilt:  ").Append(r.SectorETilt?.ToString(Inv) ?? "0");
-        sb.Append("<br/>Hor BeamWidth:  ").Append(r.SectorHbw?.ToString(Inv) ?? "0");
+        sb.Append("<br/>Hor BeamWidth:  ").Append(r.SectorHbw.ToString(Inv));
         sb.Append("<br/>dlRsBoost:  ").Append(r.SectorDlRsBoost?.ToString(Inv) ?? "0");
         sb.Append("<br/>PMax(W):  ").Append(r.SectorPmax?.ToString(Inv) ?? "0");
         sb.Append("<br/>0-1.64KM(%):  ").Append(r.SectorR1?.ToString(Inv) ?? "0");
         sb.Append("<br/>1.64-3.36KM(%):  ").Append(r.SectorR2?.ToString(Inv) ?? "0");
         sb.Append("<br/>gt 3.36KM(%):  ").Append(r.SectorR3?.ToString(Inv) ?? "0");
-        sb.Append("<br/>speed(Mbps):  ").Append(r.SpeedMbps?.ToString(Inv) ?? "0");
+        sb.Append("<br/>speed(Mbps):  ").Append(r.BaseSpeedMbps.ToString(Inv));
         sb.Append("<br/>");
-        if (r.OnairDate.Length > 0) sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
-        if (r.SiteStatus.Length > 0) sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
+        sb.Append("<br/>ONAIR_DATE:  ").Append(r.OnairDate);
+        sb.Append("<br/>SITE_STATUS:  ").Append(r.SiteStatus);
         return sb.ToString();
     }
 
@@ -567,6 +619,37 @@ public sealed class KmlWorkbookProcessor
         }
 
         return reader.GetValue(columnIndex);
+    }
+
+    private static bool HasAnyMappedValue(IExcelDataReader reader, IReadOnlyDictionary<KmlFieldKey, int> indices)
+    {
+        foreach (var columnIndex in indices.Values.Distinct())
+        {
+            if (columnIndex < 0 || columnIndex >= reader.FieldCount)
+            {
+                continue;
+            }
+
+            var value = reader.GetValue(columnIndex);
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (value is string text)
+            {
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private static void ReportProgress(
@@ -733,16 +816,18 @@ public sealed class KmlWorkbookProcessor
         string SiteStatus,
         string Vendor,
         string Bandwidth,
+        double BandwidthValue,
         // performance
         double? Availability,
         double? Volume,
-        double? SpeedMbps,
+        double BaseSpeedMbps,
+        double AverageSpeedMbps,
         double? PsDrop,
-        double? TrafficPerMhz,
+        double TrafficPerMhz,
         // sector
-        double? Azimuth,
-        double? SectorRange,
-        double? SectorHbw,
+        double Azimuth,
+        double SectorRange,
+        double SectorHbw,
         double? SectorAbh,
         double? SectorMTilt,
         double? SectorETilt,
@@ -774,6 +859,7 @@ public sealed class KmlWorkbookProcessor
         public string UniqueId;
         public string MimoConfig;
         public string Bandwidth;
+        public double BandwidthValue;
 
         // From first row only
         public string SiteId;
@@ -792,14 +878,16 @@ public sealed class KmlWorkbookProcessor
         // Performance — summed / averaged
         public double Availability;
         public double Volume;
+        public double BaseSpeedMbps;
         public double SpeedNum;   // sum of per-row speeds (for averaging)
         public double PsDrop;
+        public double TrafficPerMhz;
         public int CellCount;
 
         // Sector geometry (from first row)
-        public double? Azimuth;
-        public double? SectorRange;
-        public double? SectorHbw;
+        public double Azimuth;
+        public double SectorRange;
+        public double SectorHbw;
         public double? SectorAbh;
         public double? SectorMTilt;
         public double? SectorETilt;
@@ -831,10 +919,13 @@ public sealed class KmlWorkbookProcessor
             OnairDate = row.OnairDate;
             SiteStatus = row.SiteStatus;
             Vendor = row.Vendor;
+            BandwidthValue = row.BandwidthValue;
             Availability = row.Availability ?? 0d;
             Volume = row.Volume ?? 0d;
-            SpeedNum = row.SpeedMbps ?? 0d;
+            BaseSpeedMbps = row.BaseSpeedMbps;
+            SpeedNum = row.BaseSpeedMbps;
             PsDrop = row.PsDrop ?? 0d;
+            TrafficPerMhz = row.TrafficPerMhz;
             CellCount = 1;
             Azimuth = row.Azimuth;
             SectorRange = row.SectorRange;
@@ -857,23 +948,27 @@ public sealed class KmlWorkbookProcessor
             MimoConfig = MimoConfig + "/" + row.MimoConfig;
             Bandwidth = Bandwidth + "/" + row.Bandwidth;
             Volume += row.Volume ?? 0d;
-            SpeedNum += row.SpeedMbps ?? 0d;
+            SpeedNum += row.BaseSpeedMbps;
             CellCount += 1;
+            BandwidthValue += row.BandwidthValue;
+
+            if (BandwidthValue > 0d)
+            {
+                TrafficPerMhz += Volume / BandwidthValue;
+            }
         }
 
         /// <summary>Produce a finalized NormalizedRow with averaged speed.</summary>
         public NormalizedRow ToNormalizedRow()
         {
             var avgSpeed = CellCount > 0 ? SpeedNum / CellCount : SpeedNum;
-            var bandwidthNum = ParseBandwidth(Bandwidth.Split('/')[0]);
-            double? trafficPerMhz = (Volume > 0 && bandwidthNum is > 0) ? Volume / bandwidthNum : null;
 
             return new NormalizedRow(
                 CellName: CellName,
                 Spectrum: Spectrum,
                 Latitude: Latitude,
                 Longitude: Longitude,
-                UseLowStyle: avgSpeed < 3d,
+                UseLowStyle: BaseSpeedMbps < 3d,
                 CellId: CellId,
                 SiteId: SiteId,
                 UniqueId: UniqueId,
@@ -890,11 +985,13 @@ public sealed class KmlWorkbookProcessor
                 SiteStatus: SiteStatus,
                 Vendor: Vendor,
                 Bandwidth: Bandwidth,
+                BandwidthValue: BandwidthValue,
                 Availability: Availability,
                 Volume: Volume,
-                SpeedMbps: avgSpeed,
+                BaseSpeedMbps: BaseSpeedMbps,
+                AverageSpeedMbps: avgSpeed,
                 PsDrop: PsDrop,
-                TrafficPerMhz: trafficPerMhz,
+                TrafficPerMhz: TrafficPerMhz,
                 Azimuth: Azimuth,
                 SectorRange: SectorRange,
                 SectorHbw: SectorHbw,
@@ -910,16 +1007,48 @@ public sealed class KmlWorkbookProcessor
     }
 
     // ──────────────────────────────────────────────
-    //  SpectrumDocumentBuilder — Form.cs structure
+    //  KmlDocumentBuilder — Form.cs structure
     // ──────────────────────────────────────────────
 
-    private sealed class SpectrumDocumentBuilder
+    private sealed class KmlBuiltFile
+    {
+        public KmlBuiltFile(string name, string? spectrum, byte[] bytes, int pointCount, int sectorCount, long sizeBytes)
+        {
+            Name = name;
+            Spectrum = spectrum;
+            Bytes = bytes;
+            PointCount = pointCount;
+            SectorCount = sectorCount;
+            SizeBytes = sizeBytes;
+        }
+
+        public string Name { get; }
+
+        public string? Spectrum { get; }
+
+        public byte[] Bytes { get; }
+
+        public int PointCount { get; }
+
+        public int SectorCount { get; }
+
+        public long SizeBytes { get; }
+
+        public KmlGeneratedFileResult ToGeneratedFileResult()
+        {
+            return new KmlGeneratedFileResult(Name, Spectrum, PointCount, SectorCount, SizeBytes);
+        }
+    }
+
+    private sealed class KmlDocumentBuilder
     {
         private readonly StringBuilder _builder = new(32 * 1024);
+        private readonly string _fileName;
         private bool _closed;
 
-        public SpectrumDocumentBuilder(string spectrum)
+        public KmlDocumentBuilder(string fileName, string? spectrum)
         {
+            _fileName = fileName;
             Spectrum = spectrum;
             // Match Form.cs: <?xml ...?><kml xmlns="..."><Document> then ALL 10 styles
             _builder
@@ -929,7 +1058,7 @@ public sealed class KmlWorkbookProcessor
                 .Append(FormStyles);
         }
 
-        public string Spectrum { get; }
+        public string? Spectrum { get; }
 
         public int PointCount { get; private set; }
 
@@ -966,15 +1095,10 @@ public sealed class KmlWorkbookProcessor
         /// </summary>
         public bool AppendSector(in NormalizedRow row)
         {
-            if (row.Azimuth is null || row.SectorRange is null || row.SectorHbw is null)
-            {
-                return false;
-            }
-
             // Build sector coordinates matching Form.cs format
             var coordBuilder = new StringBuilder(2048);
-            var startAz = (row.Azimuth.Value - row.SectorHbw.Value / 2d) % 360d;
-            var endAz = (row.Azimuth.Value + row.SectorHbw.Value / 2d) % 360d;
+            var startAz = (row.Azimuth - row.SectorHbw / 2d) % 360d;
+            var endAz = (row.Azimuth + row.SectorHbw / 2d) % 360d;
             if (endAz < startAz)
             {
                 endAz += 360d;
@@ -989,7 +1113,7 @@ public sealed class KmlWorkbookProcessor
             for (var step = 0; step <= SectorArcSteps; step += 1)
             {
                 var angle = startAz + step * angleStep;
-                var point = DestinationPoint(row.Latitude, row.Longitude, row.SectorRange.Value, angle);
+                var point = DestinationPoint(row.Latitude, row.Longitude, row.SectorRange, angle);
                 coordBuilder.AppendFormat(Inv, "{0},{1},0 \n", point.Longitude, point.Latitude);
             }
 
@@ -1027,8 +1151,7 @@ public sealed class KmlWorkbookProcessor
                 _closed = true;
             }
 
-            var fileName = $"kml-{Spectrum}.kml";
-            var entry = archive.CreateEntry(fileName, CompressionLevel.Fastest);
+            var entry = archive.CreateEntry(_fileName, CompressionLevel.Fastest);
             long sizeBytes = 0;
 
             using var entryStream = entry.Open();
@@ -1041,7 +1164,30 @@ public sealed class KmlWorkbookProcessor
 
             writer.Flush();
 
-            return new KmlGeneratedFileResult(fileName, Spectrum, PointCount, SectorCount, sizeBytes);
+            return new KmlGeneratedFileResult(_fileName, Spectrum, PointCount, SectorCount, sizeBytes);
+        }
+
+        public KmlBuiltFile BuildFile()
+        {
+            if (!_closed)
+            {
+                _builder.Append("</Document></kml>");
+                _closed = true;
+            }
+
+            using var stream = new MemoryStream();
+            using (var writer = new StreamWriter(stream, Utf8WithoutBom, 16 * 1024, leaveOpen: true))
+            {
+                foreach (var chunk in _builder.GetChunks())
+                {
+                    writer.Write(chunk.Span);
+                }
+
+                writer.Flush();
+            }
+
+            var bytes = stream.ToArray();
+            return new KmlBuiltFile(_fileName, Spectrum, bytes, PointCount, SectorCount, bytes.LongLength);
         }
     }
 }

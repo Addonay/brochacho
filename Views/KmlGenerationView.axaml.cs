@@ -49,12 +49,12 @@ public partial class KmlGenerationView : UserControl
         }
     }
 
-    private async void DownloadArchive_OnClick(object? sender, RoutedEventArgs e)
+    private async void DownloadOutput_OnClick(object? sender, RoutedEventArgs e)
     {
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel != null && DataContext is KmlGenerationViewModel vm)
         {
-            await vm.SaveArchiveAsync(topLevel.StorageProvider);
+            await vm.SaveOutputAsync(topLevel.StorageProvider);
         }
     }
 }

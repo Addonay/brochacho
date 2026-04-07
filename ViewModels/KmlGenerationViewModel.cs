@@ -28,10 +28,13 @@ public partial class KmlGenerationViewModel : ViewModelBase
     private readonly KmlWorkbookProcessor _processor = new();
     private readonly DispatcherTimer _elapsedTimer;
     private readonly System.Diagnostics.Stopwatch _stopwatch = new();
+    private bool _synchronizingFieldMappings;
+    private List<FieldMappingViewModel> _allFieldMappings = [];
 
     private IStorageFile? _selectedFile;
     private KmlWorkbookInspection? _inspection;
-    private byte[]? _generatedArchive;
+    private byte[]? _generatedOutput;
+    private KmlOutputKind _generatedOutputKind = KmlOutputKind.ZipArchive;
 
     [ObservableProperty]
     private GenerationStep _currentStep = GenerationStep.Upload;
@@ -97,7 +100,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
     private string _processingDurationDisplay = "0.00 seconds";
 
     [ObservableProperty]
-    private string _generatedArchiveName = "network-kml.zip";
+    private string _generatedOutputName = "network-kml.zip";
 
     [ObservableProperty]
     private string? _resultFileSize;
@@ -120,9 +123,31 @@ public partial class KmlGenerationViewModel : ViewModelBase
     [ObservableProperty]
     private string? _errorMessage;
 
+    [ObservableProperty]
+    private bool _splitFiles = true;
+
+    [ObservableProperty]
+    private string _mappingSearchQuery = string.Empty;
+
+    public int TotalTargetFieldCount => KmlDefinitions.FieldDefinitions.Count;
+
+    public int TotalSourceColumnCount => _allFieldMappings.Count;
+
+    public bool HasMappingSearchQuery => !string.IsNullOrWhiteSpace(MappingSearchQuery);
+
     public bool HasWarnings => !string.IsNullOrWhiteSpace(WarningsSummary);
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public string SplitFilesSummary => SplitFiles
+        ? "Export one KML per spectrum and package them together."
+        : "Export one legacy-compatible KML file.";
+
+    public string SaveOutputButtonText => SplitFiles ? "DOWNLOAD_ZIP" : "DOWNLOAD_KML";
+
+    public string ResultHeadline => SplitFiles ? "ARCHIVE_READY" : "KML_READY";
+
+    public string ResultSizeLabel => SplitFiles ? "ARCHIVE_SIZE" : "FILE_SIZE";
 
     public KmlGenerationViewModel()
     {
@@ -159,6 +184,21 @@ public partial class KmlGenerationViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasError));
     }
 
+    partial void OnSplitFilesChanged(bool value)
+    {
+        UpdateSuggestedOutputName();
+        OnPropertyChanged(nameof(SplitFilesSummary));
+        OnPropertyChanged(nameof(SaveOutputButtonText));
+        OnPropertyChanged(nameof(ResultHeadline));
+        OnPropertyChanged(nameof(ResultSizeLabel));
+    }
+
+    partial void OnMappingSearchQueryChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasMappingSearchQuery));
+        ApplyFieldMappingView();
+    }
+
     public Task FileSelectedAsync(IStorageFile file, string fileSize)
     {
         ClearError();
@@ -170,7 +210,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
 
         SelectedFileName = file.Name;
         SelectedFileSize = fileSize;
-        GeneratedArchiveName = $"{Path.GetFileNameWithoutExtension(file.Name)}-kml.zip";
+        UpdateSuggestedOutputName();
         HasSelectedFile = true;
         TotalRows = 0;
         CurrentStep = GenerationStep.Upload;
@@ -187,7 +227,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
 
         _selectedFile = null;
         _inspection = null;
-        _generatedArchive = null;
+        _generatedOutput = null;
 
         SelectedFileName = null;
         SelectedFileSize = null;
@@ -273,7 +313,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
         ProgressStatus = "Launching workbook pipeline...";
         ProgressPhaseDisplay = "Initializing";
         ProgressDetail = $"0 / {Math.Max(_inspection.RowCount, 0):N0}";
-        CurrentSpectrumDisplay = "Preparing spectrum grouping.";
+        CurrentSpectrumDisplay = SplitFiles ? "Preparing spectrum grouping." : "Preparing legacy single-file export.";
         CurrentStep = GenerationStep.Generating;
         StartTiming();
         IsBusy = true;
@@ -285,13 +325,20 @@ public partial class KmlGenerationViewModel : ViewModelBase
             var result = await Task.Run(async () =>
             {
                 await using var stream = await file.OpenReadAsync();
-                return _processor.Generate(stream, file.Name, mapping, _inspection.RowCount, progressReporter);
+                return _processor.Generate(
+                    stream,
+                    file.Name,
+                    mapping,
+                    _inspection.RowCount,
+                    new KmlGenerationOptions(SplitFiles),
+                    progressReporter);
             });
 
             var elapsed = StopTiming();
-            _generatedArchive = result.ArchiveBytes;
-            GeneratedArchiveName = result.ArchiveName;
-            ResultFileSize = KmlDefinitions.FormatBytes(result.ArchiveBytes.LongLength);
+            _generatedOutput = result.OutputBytes;
+            _generatedOutputKind = result.OutputKind;
+            GeneratedOutputName = result.OutputName;
+            ResultFileSize = KmlDefinitions.FormatBytes(result.OutputBytes.LongLength);
             TotalRows = result.TotalRows;
             PointOnlyRows = result.PointOnlyRows;
             SkippedRows = result.SkippedRows;
@@ -301,12 +348,16 @@ public partial class KmlGenerationViewModel : ViewModelBase
                 ? string.Join(Environment.NewLine, result.Warnings.Select(warning => $"- {warning}"))
                 : null;
             ProgressValue = 100;
-            ProgressStatus = "Archive generated successfully.";
+            ProgressStatus = result.OutputKind == KmlOutputKind.ZipArchive
+                ? "Archive generated successfully."
+                : "KML file generated successfully.";
             ProgressPhaseDisplay = "Completed";
             ProgressDetail = $"{result.TotalRows:N0} rows processed";
-            CurrentSpectrumDisplay = result.Files.Count > 0
-                ? $"{result.Files.Count} spectrum-specific KML files generated."
-                : "No valid KML files were generated from the workbook.";
+            CurrentSpectrumDisplay = result.OutputKind == KmlOutputKind.ZipArchive
+                ? result.Files.Count > 0
+                    ? $"{result.Files.Count} spectrum-specific KML files generated."
+                    : "No valid KML files were generated from the workbook."
+                : "Single legacy-compatible KML file generated.";
             ProcessingDurationDisplay = $"{elapsed.TotalSeconds:F2} seconds";
             CurrentStep = GenerationStep.Results;
         }
@@ -328,25 +379,28 @@ public partial class KmlGenerationViewModel : ViewModelBase
         ClearFile();
     }
 
-    public async Task SaveArchiveAsync(IStorageProvider storageProvider)
+    [RelayCommand]
+    private void ClearMappingSearch()
     {
-        if (_generatedArchive is null)
+        MappingSearchQuery = string.Empty;
+    }
+
+    public async Task SaveOutputAsync(IStorageProvider storageProvider)
+    {
+        if (_generatedOutput is null)
         {
             return;
         }
 
+        var isArchive = _generatedOutputKind == KmlOutputKind.ZipArchive;
         var file = await storageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save KML Archive",
-            SuggestedFileName = GeneratedArchiveName,
-            DefaultExtension = "zip",
-            FileTypeChoices =
-            [
-                new FilePickerFileType("ZIP Archive")
-                {
-                    Patterns = ["*.zip"]
-                }
-            ]
+            Title = isArchive ? "Save KML Archive" : "Save KML File",
+            SuggestedFileName = GeneratedOutputName,
+            DefaultExtension = isArchive ? "zip" : "kml",
+            FileTypeChoices = isArchive
+                ? [new FilePickerFileType("ZIP Archive") { Patterns = ["*.zip"] }]
+                : [new FilePickerFileType("KML File") { Patterns = ["*.kml"] }]
         });
 
         if (file is null)
@@ -355,7 +409,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
         }
 
         await using var stream = await file.OpenWriteAsync();
-        await stream.WriteAsync(_generatedArchive);
+        await stream.WriteAsync(_generatedOutput);
     }
 
     private void UpdateStepVisibility()
@@ -370,75 +424,131 @@ public partial class KmlGenerationViewModel : ViewModelBase
     {
         ResetFieldMappings();
 
+        var availableTargetFields = BuildAvailableTargetFields(inspection.Headers);
+        var definitionsByLabel = KmlDefinitions.DefinitionsByLabel;
+        var suggestedTargetsByHeader = new Dictionary<string, KmlFieldDefinition>(StringComparer.Ordinal);
         foreach (var definition in KmlDefinitions.FieldDefinitions)
         {
-            var mapping = inspection.SuggestedMapping.GetValueOrDefault(definition.Key);
-            var fieldMapping = new FieldMappingViewModel(
-                definition.Key,
-                definition.Label,
-                definition.Description,
-                definition.Required,
-                inspection.Headers)
+            var mappedHeader = inspection.SuggestedMapping.GetValueOrDefault(definition.Key);
+            if (string.IsNullOrWhiteSpace(mappedHeader))
             {
-                SelectedSourceColumn = mapping,
-                SampleValue = GetSampleValue(inspection, mapping),
+                continue;
+            }
+
+            suggestedTargetsByHeader[mappedHeader] = definition;
+        }
+
+        for (var index = 0; index < inspection.Headers.Count; index += 1)
+        {
+            var header = inspection.Headers[index];
+            var suggestedTargetField = suggestedTargetsByHeader.GetValueOrDefault(header)?.Label
+                ?? availableTargetFields.FirstOrDefault(target =>
+                    string.Equals(target, header, StringComparison.OrdinalIgnoreCase));
+            var fieldMapping = new FieldMappingViewModel(
+                header,
+                index,
+                GetSampleValue(inspection, header),
+                availableTargetFields,
+                definitionsByLabel)
+            {
+                SelectedTargetField = suggestedTargetField,
             };
 
             fieldMapping.PropertyChanged += OnFieldMappingChanged;
-            FieldMappings.Add(fieldMapping);
+            _allFieldMappings.Add(fieldMapping);
         }
 
+        ApplyFieldMappingView();
         RefreshMappingState();
     }
 
     private void ResetFieldMappings()
     {
-        foreach (var mapping in FieldMappings)
+        foreach (var mapping in _allFieldMappings)
         {
             mapping.PropertyChanged -= OnFieldMappingChanged;
         }
 
+        _allFieldMappings = [];
         FieldMappings = [];
+        MappingSearchQuery = string.Empty;
         MappedFieldCount = 0;
-        MissingRequiredFieldCount = KmlDefinitions.FieldDefinitions.Count(definition => definition.Required);
+        MissingRequiredFieldCount = KmlDefinitions.FieldDefinitions.Count(static definition => definition.Required);
+        OnPropertyChanged(nameof(TotalSourceColumnCount));
     }
 
     private void OnFieldMappingChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(FieldMappingViewModel.SelectedSourceColumn))
+        if (e.PropertyName != nameof(FieldMappingViewModel.SelectedTargetField))
         {
             return;
         }
 
-        if (sender is FieldMappingViewModel mapping)
+        if (sender is not FieldMappingViewModel mapping)
         {
-            mapping.SampleValue = GetSampleValue(_inspection, mapping.SelectedSourceColumn);
+            return;
+        }
+
+        if (_synchronizingFieldMappings)
+        {
+            RefreshMappingState();
+            return;
+        }
+
+        try
+        {
+            _synchronizingFieldMappings = true;
+            if (!string.IsNullOrWhiteSpace(mapping.SelectedTargetField))
+            {
+                foreach (var other in _allFieldMappings)
+                {
+                    if (ReferenceEquals(other, mapping) ||
+                        !string.Equals(other.SelectedTargetField, mapping.SelectedTargetField, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    other.ClearMappingCommand.Execute(null);
+                }
+            }
+        }
+        finally
+        {
+            _synchronizingFieldMappings = false;
         }
 
         RefreshMappingState();
+        ApplyFieldMappingView();
     }
 
     private void RefreshMappingState()
     {
-        MappedFieldCount = FieldMappings.Count(mapping => !string.IsNullOrWhiteSpace(mapping.SelectedSourceColumn));
-        MissingRequiredFieldCount = FieldMappings.Count(mapping => mapping.IsRequired && string.IsNullOrWhiteSpace(mapping.SelectedSourceColumn));
+        var mapping = BuildMappingDictionary();
+        MappedFieldCount = _allFieldMappings.Count(mappingRow => !string.IsNullOrWhiteSpace(mappingRow.SelectedTargetField));
+        MissingRequiredFieldCount = KmlDefinitions.GetMissingRequiredFields(mapping).Count;
 
-        MappingStatusMessage = FieldMappings.Count switch
+        MappingStatusMessage = _allFieldMappings.Count switch
         {
             0 => "Inspect the workbook to configure the KML field mappings.",
-            _ when MissingRequiredFieldCount == 0 => $"Ready to generate. {MappedFieldCount} of {FieldMappings.Count} fields mapped.",
-            _ => $"{MissingRequiredFieldCount} required fields still need a source column."
+            _ when MissingRequiredFieldCount == 0 => $"Ready to generate. {MappedFieldCount} of {TotalSourceColumnCount} source columns mapped.",
+            _ => $"{MissingRequiredFieldCount} required KML fields still need a source column. {MappedFieldCount} of {TotalSourceColumnCount} source columns mapped."
         };
 
+        OnPropertyChanged(nameof(TotalSourceColumnCount));
         NotifyCommandStates();
     }
 
     private Dictionary<KmlFieldKey, string?> BuildMappingDictionary()
     {
         var mapping = KmlDefinitions.CreateEmptyMapping();
-        foreach (var fieldMapping in FieldMappings)
+        foreach (var fieldMapping in _allFieldMappings)
         {
-            mapping[fieldMapping.Key] = fieldMapping.SelectedSourceColumn;
+            if (fieldMapping.SelectedTargetKey is not { } key)
+            {
+                continue;
+            }
+
+            mapping[key] = fieldMapping.SourceColumn;
         }
 
         return mapping;
@@ -461,7 +571,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
             ? $"{progress.Completed:N0} / {progress.Total:N0}"
             : $"{progress.Completed:N0}";
         CurrentSpectrumDisplay = string.IsNullOrWhiteSpace(progress.CurrentSpectrum)
-            ? "Processing all discovered spectrum buckets."
+            ? SplitFiles ? "Processing all discovered spectrum buckets." : "Building a single legacy-compatible export."
             : $"{progress.CurrentSpectrum} MHz";
     }
 
@@ -487,10 +597,9 @@ public partial class KmlGenerationViewModel : ViewModelBase
         _stopwatch.Reset();
         ElapsedSecondsDisplay = "0.0s";
         ProcessingDurationDisplay = "0.00 seconds";
-        _generatedArchive = null;
-        GeneratedArchiveName = _selectedFile is null
-            ? "network-kml.zip"
-            : $"{Path.GetFileNameWithoutExtension(_selectedFile.Name)}-kml.zip";
+        _generatedOutput = null;
+        _generatedOutputKind = SplitFiles ? KmlOutputKind.ZipArchive : KmlOutputKind.KmlFile;
+        UpdateSuggestedOutputName();
         ResultFileSize = null;
         GeneratedFiles = [];
         GeneratedFileCount = 0;
@@ -501,7 +610,7 @@ public partial class KmlGenerationViewModel : ViewModelBase
         ProgressStatus = "KML engine idle.";
         ProgressPhaseDisplay = "Awaiting generation";
         ProgressDetail = _inspection is null ? "0 / 0" : $"0 / {Math.Max(_inspection.RowCount, 0):N0}";
-        CurrentSpectrumDisplay = "Spectrum grouping will appear here.";
+        CurrentSpectrumDisplay = SplitFiles ? "Spectrum grouping will appear here." : "Legacy single-file export is armed.";
     }
 
     private void ClearError()
@@ -519,13 +628,83 @@ public partial class KmlGenerationViewModel : ViewModelBase
         return inspection.SampleValues.GetValueOrDefault(header, string.Empty);
     }
 
+    private void ApplyFieldMappingView()
+    {
+        if (_allFieldMappings.Count == 0)
+        {
+            FieldMappings = [];
+            return;
+        }
+
+        var query = MappingSearchQuery.Trim();
+        var filteredMappings = _allFieldMappings
+            .Where(mapping => MatchesMappingSearch(mapping, query))
+            .OrderBy(static mapping => mapping.HasSelectedTargetField)
+            .ThenBy(static mapping => mapping.OriginalOrder)
+            .ToArray();
+
+        FieldMappings = new ObservableCollection<FieldMappingViewModel>(filteredMappings);
+    }
+
+    private static bool MatchesMappingSearch(FieldMappingViewModel mapping, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return true;
+        }
+
+        return mapping.SourceColumn.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(mapping.SelectedTargetField)
+                && mapping.SelectedTargetField.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrWhiteSpace(mapping.SampleValue)
+                && mapping.SampleValue.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IReadOnlyList<string> BuildAvailableTargetFields(IReadOnlyList<string> headers)
+    {
+        var labels = new List<string>(KmlDefinitions.FieldDefinitions.Count + headers.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var definition in KmlDefinitions.FieldDefinitions)
+        {
+            if (seen.Add(definition.Label))
+            {
+                labels.Add(definition.Label);
+            }
+        }
+
+        foreach (var header in headers)
+        {
+            if (string.IsNullOrWhiteSpace(header) || KmlDefinitions.IsDefinedTargetLabel(header))
+            {
+                continue;
+            }
+
+            if (seen.Add(header))
+            {
+                labels.Add(header);
+            }
+        }
+
+        return labels;
+    }
+
+    private void UpdateSuggestedOutputName()
+    {
+        GeneratedOutputName = _selectedFile is null
+            ? (SplitFiles ? "network-kml.zip" : "output.kml")
+            : SplitFiles
+                ? $"{Path.GetFileNameWithoutExtension(_selectedFile.Name)}-kml.zip"
+                : "output.kml";
+    }
+
     private bool CanClearFile() => !IsBusy;
 
     private bool CanContinueToMapping() => _selectedFile is not null && !IsBusy;
 
     private bool CanBackToUpload() => !IsBusy;
 
-    private bool CanGenerateKml() => _selectedFile is not null && _inspection is not null && FieldMappings.Count > 0 && MissingRequiredFieldCount == 0 && !IsBusy;
+    private bool CanGenerateKml() => _selectedFile is not null && _inspection is not null && _allFieldMappings.Count > 0 && MissingRequiredFieldCount == 0 && !IsBusy;
 
     private bool CanStartNewSession() => !IsBusy;
 
